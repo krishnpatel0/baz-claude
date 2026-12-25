@@ -1,0 +1,9 @@
+{
+  "enabledMcpjsonServers": ["baz"],
+  "permissions": {
+    "allow": ["mcp__baz", "Skill", "Agent", "WebSearch", "WebFetch", "Read(./**)", "Edit(hunts/**)"]
+  },
+  "env": {
+    "SLASH_COMMAND_TOOL_CHAR_BUDGET": "48000"
+  }
+}

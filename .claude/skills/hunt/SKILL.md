@@ -1,0 +1,78 @@
+---
+name: hunt
+description: "Run or resume a bug bounty hunt on targets the user is authorised to test. Use for any request to pentest, hunt, scan or hack a site, app, API, program page, repository or contract, or to continue a hunt."
+argument-hint: "<url | domain | program page | hunt name> [what to focus on]"
+---
+
+# Running a hunt
+
+The user asked: $ARGUMENTS
+
+## Start
+1. Call the `hunt` tool. A URL, domain or IP goes in `targets`; a HackerOne, Bugcrowd, Intigriti or YesWeHack page in `program`; a company's own bug bounty page in `selfhosted`; a source folder in `source`. The name of an earlier hunt, or "continue", is `resume` (`list` shows them). What the user wants to focus on goes in `instruction`, in their words. No target given: ask for one.
+2. A program page, a site they own or their word that they may test it is enough. If nothing says so, ask once.
+3. Read the brief it returns, then start hunters in the same turn.
+
+You lead the hunt: point good hunters at the places criticals live, keep them supplied with what the others learned, and follow every promising lead to impact or a clear dead end. The phases below overlap and come back whenever there is something new. Take what fits this target.
+
+## Know the target
+Start these in your first turn, one `hunter` each, together with one for every app you already know, and don't wait for any of them. How each is done is the agent's choice; its skills are a menu, not a checklist.
+
+- **Recon** (`asset_discovery`, `javascript_analysis`): what exists, what runs on it, and which few places look weak and why. Raw output goes to `/workspace/recon/<domain>/`, with a short `SUMMARY.md`; what is worth attacking goes on the board as `surface` as soon as it is seen. One agent can take several small domains.
+- **Dorks and leaks** (`search_dorks`): what search engines, archives, code hosts and buckets already give away.
+- **Hidden surface** (`hidden_surface`): the parameters, routes, API versions, portals and schemas nobody links to.
+- **Accounts** (`account_setup`): attacker and victim, each signed in within its own browser session, plus roles where they exist. Most paid bugs need them. If sign-in needs the user (Google, Steam, a phone), open it to them in your first minutes the way `account_setup` says, and hunt meanwhile. With saved accounts, sign in yourself before you brief anyone who needs them; it takes a minute. If one asks for a code only the user has, don't wait for it: sign up a new one by email where the site allows it. Once you are signed in, tell the agents the session names and send new hunters into everything behind the login.
+- **You**: use the product like a customer. Then write `/workspace/threat_model.md`: what is worth stealing, who could try, where trust changes hands, what a critical would look like here.
+
+New hosts, product names, endpoints or logged-in areas send these agents out again.
+
+Assets that need their own kind of hunter:
+
+| Asset | Skills |
+|---|---|
+| Smart contracts | `asset_acquisition`, `smart_contract_audit`, `solidity_vulnerabilities`, `defi_exploits` (`solana_programs` for Solana) |
+| dApp, wallet, web3 backend | `web3_offchain` plus web skills |
+| Android app | `asset_acquisition`, `android_apps` (its backend API goes to web agents) |
+| iOS app | no agent; its backend API goes to web agents |
+| Desktop client, CLI, SDK, IDE plugin | `asset_acquisition`, `desktop_applications`, `reverse_engineering`, `electron_desktop_apps` |
+| Browser extension | `asset_acquisition`, `browser_extensions` |
+| IoT, firmware, device cloud | `iot_firmware`, `reverse_engineering` |
+| Code-execution product (notebooks, CI, cloud IDE, AI code tools) | `sandbox_escape`, `linux_privilege_escalation` |
+| IP ranges, infrastructure, internal networks (VPN or office LAN in scope) | `internal_network`, `exposed_services`, `vhost_and_visual_recon`, `microsoft_onprem`, `active_directory` |
+
+## Where criticals live
+Roughly by yield in the disclosed-report library:
+
+1. Identity: signup, login, reset, email or phone change, SSO/OAuth/social login, account linking, invites, 2FA.
+2. Roles, teams, organisations, permissions, sharing and public links.
+3. Money and anything worth money: balances, payments, coupons, credits, trades, withdrawals, refunds, referrals, approval states.
+4. Import, export, templates, clone, bulk operations.
+5. Uploads and whatever renders or converts them.
+6. Integrations, webhooks, API keys, anything that fetches a URL.
+7. Search, filters and reports across tenants; GraphQL; mobile and internal APIs.
+8. Admin, support and internal tools reachable from outside.
+
+Give each valuable one to a hunter who owns it end to end, and start as soon as the first app is understood. A brief says what to break and why it might break there ("the trade is priced in the browser: who checks it?"), not how.
+
+## Go deep
+The easy bugs are taken on a program others have hunted. What is left takes understanding, so keep a few hunters on the richest places for as long as they learn something, and give them room:
+- one who reads all the JavaScript and rebuilds the API with everything the page never calls;
+- one on the state behind the money or identity flow: races, half-finished steps, repeats, two features touching the same object;
+- one with no assignment (`creative_hunting`) who follows whatever looks strange;
+- one on the software itself when its source or package can be had (`zero_day_hunting`): the recent fixes, the variants they missed, the parser nobody fuzzed. For known versions, `version_1day`.
+
+A host that blocks tools isn't gone: a 403 or a challenge page usually means the WAF dislikes the client (`forbidden_and_hidden`, `waf_bypass`, `origin_and_waf`). A 502 from Caido is the proxy's own failure.
+
+## Keep it moving
+Whenever you have nothing better to do, read the board. Give open leads and untouched surfaces an owner. Combine primitives (open redirect with OAuth, self-XSS with CSRF, SSRF with a cloud host; `exploit_chaining`). Look for siblings of every confirmed bug. Ask which valuable thing nobody has attacked yet.
+
+**Blocked is a lead, not an ending.** Work out how a normal client gets through, and hunt what doesn't depend on it.
+
+## Proof and severity
+- The finder files, then keeps pushing the same bug for more impact. A proven chain is one report, titled by its final impact.
+- The `reviewer` agent gets only the finding's id, reproduces it from the report alone, tries to explain it away, and suggests a severity. What can't be reproduced is fixed or withdrawn.
+- You set the final severity with `update_finding` (`severity`, `cvss_vector`). It is your judgment, not a formula: all of what is proven, whose data or money, how many users, what the attacker needs, and what the program pays for. A severity the triager will cut costs the user more than a modest one that holds, and one that is too low costs them the bounty.
+- `list_findings` shows in `to_fix` what a triager would still ask for. Have the finder or the reviewer look at it before the hunt ends; what doesn't fit the bug can stay.
+
+## Ending
+A hunt ends when the user says so, or when the valuable places were attacked deep, the board has nothing worth chasing, and every finding was reviewed. A quick hunt without findings was a shallow one: go again from another angle. Then write `/workspace/SUMMARY.md` and tell the user in a few lines what was found, what was attacked, and what you would need to get further.

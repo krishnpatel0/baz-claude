@@ -1,0 +1,168 @@
+#!/bin/bash
+# One real Chromium per session (an identity: its cookies and login), each on its own virtual screen.
+# Every agent (AGENT) that uses a session gets its own window in it, so they share the login and not the page.
+#   hunt-browser run <session>                    Python from stdin, with the browser helpers loaded
+#   hunt-browser photo <session> <file> [panel]   the whole window, optionally with a DevTools panel
+#   hunt-browser console <session> <file>         types JavaScript from stdin into the Console, photographs it, prints its value
+#   hunt-browser close                            AGENT has finished: close its windows, keep the sessions
+#   hunt-browser show|hide <session>              let a person use the window through noVNC (VNC_PASSWORD), or stop that
+set -u
+action=$1 session=${2:-} agent=${AGENT:-lead}
+home=/home/pentester/browsers/$session  # on disk: /var/tmp is a small memory disk that a few profiles fill
+port_file=$home/profile/DevToolsActivePort
+mkdir -p "$home"
+
+alive() { [ -s "$port_file" ] && curl -s --noproxy '*' -m 5 -o /dev/null "http://127.0.0.1:$(head -1 "$port_file")/json/version"; }
+
+open_browser() {
+  exec 8>"$home/lock"; flock 8
+  if ! alive; then
+    [ "$action" = run ] || { echo "No browser session named $session. Open it with browser_exec first." >&2; exit 1; }
+    rm -f "$port_file" "$home"/profile/Singleton* "$home"/window-*
+    [ -s "$home/xvfb" ] && kill "$(cat "$home/xvfb")" 2>/dev/null
+    : >"$home/display"
+    setsid Xvfb -displayfd 7 -screen 0 1600x1000x24 -nolisten tcp 7>"$home/display" 8>&- >/dev/null 2>&1 &
+    echo $! >"$home/xvfb"
+    for _ in {1..50}; do [ -s "$home/display" ] && break; sleep 0.1; done
+    export DISPLAY=:$(cat "$home/display")
+    setsid openbox 8>&- >/dev/null 2>&1 &
+    # --test-type: no banner about --no-sandbox (the container is the sandbox) in the pictures.
+    setsid chromium --user-data-dir="$home/profile" --remote-debugging-port=0 --no-sandbox --test-type \
+      --proxy-server=http://127.0.0.1:48080 --ignore-certificate-errors --start-maximized --no-first-run \
+      --proxy-bypass-list='accounts.google.com;www.gstatic.com;update.googleapis.com;clients2.google.com;optimizationguide-pa.googleapis.com' \
+      --no-default-browser-check --password-store=basic --disable-background-networking --disable-component-update --disable-sync \
+      --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling \
+      --disable-features=OptimizationHints,OptimizationGuideModelDownloading,OnDeviceHeadSuggest,MediaRouter,Translate \
+      about:blank 8>&- >"$home/chromium.log" 2>&1 &
+    for _ in {1..150}; do alive && break; sleep 0.2; done
+    alive || { echo "Chromium did not start:" >&2; tail -5 "$home/chromium.log" >&2; exit 1; }
+  fi
+  touch "$home/used"
+  export DISPLAY=:$(cat "$home/display")
+  exec 8>&-
+}
+
+close_idle() {  # half an hour without a call
+  for used in $(find /home/pentester/browsers -maxdepth 2 -name used -mmin +30); do
+    pkill -f -- "--user-data-dir=${used%used}profile"; kill "$(cat "${used%used}xvfb")" 2>/dev/null; rm -f "$used"
+  done
+}
+
+harness() {
+  export BU_NAME=$session-$agent BU_CDP_URL=http://127.0.0.1:$(head -1 "$port_file") BH_HOME=$home/harness-$agent \
+    BH_TMP_DIR=/workspace/shots/.page/$session-$agent BH_AGENT_WORKSPACE=/workspace/.browser BH_NAMED_LOCAL_DAEMON=1 BH_OWNER=$session-$agent \
+    BH_UPDATE_CHECK=0 BH_TAB_MARKER=0 ANONYMIZED_TELEMETRY=false NO_PROXY='*' no_proxy='*'
+  mkdir -p "$BH_TMP_DIR" "$BH_AGENT_WORKSPACE"
+  if [ ! -e "$home/window-$agent" ]; then
+    touch "$home/window-$agent"
+    /opt/browser/bin/python -m browser_harness.run >/dev/null <<PY
+page = cdp('Target.createTarget', url='about:blank', newWindow=True)['targetId']
+switch_tab(page)
+cdp('Browser.setWindowBounds', windowId=cdp('Browser.getWindowForTarget', targetId=page)['windowId'], bounds={'windowState': 'maximized'})
+PY
+  fi
+  /opt/browser/bin/python -m browser_harness.run
+}
+
+panel() {  # brings the session's tab to the front, prints whether DevTools is open and switches it to panel $1
+  harness <<PY
+here = current_tab()['targetId']
+cdp('Target.activateTarget', targetId=here)
+targets = cdp('Target.getTargets')['targetInfos']
+for t in targets:
+    if t['type'] == 'page' and t['url'] == 'about:blank' and t['targetId'] != here:
+        cdp('Target.closeTarget', targetId=t['targetId'])
+tools = [t for t in targets if t['url'].startswith('devtools://')]
+for t in tools:
+    s = cdp('Target.attachToTarget', targetId=t['targetId'], flatten=True)['sessionId']
+    cdp('Runtime.evaluate', session_id=s, expression="DevToolsAPI.showPanel('$1')")
+print('devtools open' if tools else 'devtools closed')
+PY
+}
+
+close_windows() {
+  for mark in /home/pentester/browsers/*/window-"$agent"; do
+    [ -e "$mark" ] || continue
+    home=${mark%/*} session=$(basename "${mark%/*}"); port_file=$home/profile/DevToolsActivePort
+    if alive; then
+      harness <<'PY' || true  # one stuck window must not keep the others open
+from browser_harness.admin import restart_daemon
+window = lambda t: cdp('Browser.getWindowForTarget', targetId=t['targetId'])['windowId']
+mine = window(current_tab())
+pages = [t for t in cdp('Target.getTargets')['targetInfos'] if t['type'] == 'page' and not t['url'].startswith('devtools://')]
+closing = [t for t in pages if window(t) == mine]
+if len(closing) == len(pages):  # the last window: a blank one keeps the browser, and the login, alive
+    cdp('Target.createTarget', url='about:blank', newWindow=True)
+for t in closing:
+    cdp('Target.closeTarget', targetId=t['targetId'])
+restart_daemon()  # only stops it
+PY
+    fi
+    rm -f "$mark"
+  done
+}
+
+case $action in
+close)
+  close_windows ;;
+run)
+  close_idle; open_browser; harness ;;
+photo)
+  open_browser
+  exec 9>"$home/photo"; flock 9  # one picture of this screen at a time
+  file=$3 wanted=${4:-}
+  if panel "${wanted:-elements}" | grep -q 'devtools open'; then open=1; else open=; fi
+  if [ "${wanted:+1}" != "$open" ]; then  # open it, or close it again
+    xdotool key ctrl+shift+i; sleep 3
+    [ -n "$wanted" ] && panel "$wanted" >/dev/null
+  fi
+  xdotool mousemove 900 20  # no tooltip in the picture
+  sleep 1
+  scrot -o "$file" ;;
+console)
+  code=$(cat)
+  open_browser
+  exec 9>"$home/photo"; flock 9
+  if panel elements | grep -q 'devtools open'; then xdotool key ctrl+shift+i; sleep 1; fi
+  CODE=$code FILE=$3 harness <<'PY' ;;
+import os, subprocess, time
+def screen(*words):
+    subprocess.run(['xdotool', *map(str, words)], check=True); time.sleep(0.4)
+def enter(line):
+    subprocess.run(['xdotool', 'type', '--delay', '4', '--file', '-'], input=line.encode(), check=True); time.sleep(0.4)
+    screen('key', 'Return')
+js('delete window.poc')
+screen('key', 'ctrl+shift+j'); time.sleep(2)
+if not js('outerWidth - innerWidth > 200'):  # without the Console the code would land in the address bar
+    raise SystemExit('The Console did not open.')
+left, top = js('[screenX + innerWidth, screenY + outerHeight - innerHeight]')
+screen('mousemove', left + 45, top + 40, 'click', 1)    # clear it
+screen('mousemove', left + 450, top + 800, 'click', 1)  # its prompt
+enter(os.environ['CODE'])  # it assigns poc, so it runs once: the Console shows the value and we read the same one
+for _ in range(24):
+    time.sleep(0.5)
+    value = js("typeof poc === 'undefined' || poc instanceof Node ? '' : typeof poc === 'string' ? poc : JSON.stringify(poc)")
+    if value:
+        break
+if value.startswith(('{', '[')):  # the Console folds objects
+    enter('JSON.stringify(poc)')
+screen('mousemove', 900, 20)
+subprocess.run(['scrot', '-o', os.environ['FILE']], check=True)
+screen('key', 'ctrl+shift+i')
+print(value)
+PY
+show)  # each window has its own link: the page finds it by the session name
+  open_browser
+  panel elements >/dev/null  # the page the agent is on, not the blank first tab
+  vnc=$((5900 + ${DISPLAY#:}))
+  pkill -f "[r]fbport $vnc "; sleep 0.3
+  setsid x11vnc -display "$DISPLAY" -localhost -rfbport $vnc -passwd "$VNC_PASSWORD" -forever -shared -quiet >/dev/null 2>&1 &
+  mkdir -p /var/tmp/windows; echo "$session: 127.0.0.1:$vnc" >"/var/tmp/windows/$session"
+  pgrep -f '[w]ebsockify --web' >/dev/null || setsid websockify --web /usr/share/novnc \
+    --token-plugin TokenFile --token-source /var/tmp/windows 6080 >/dev/null 2>&1 &
+  for _ in {1..30}; do curl -s --noproxy '*' -o /dev/null http://127.0.0.1:6080/vnc.html && exit 0; sleep 0.2; done
+  echo "The window could not be shared." >&2; exit 1 ;;
+hide)
+  open_browser
+  pkill -f "[r]fbport $((5900 + ${DISPLAY#:})) "; rm -f "/var/tmp/windows/$session" ;;
+esac

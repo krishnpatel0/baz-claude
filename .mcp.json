@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "baz": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--directory", "${CLAUDE_PROJECT_DIR:-.}", "python", "-m", "baz.server"],
+      "env": {"PYTHONUTF8": "1"},
+      "alwaysLoad": true
+    }
+  }
+}

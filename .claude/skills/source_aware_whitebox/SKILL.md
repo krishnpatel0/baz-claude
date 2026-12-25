@@ -1,0 +1,46 @@
+---
+name: source_aware_whitebox
+description: "Coordination playbook for source-aware white-box testing with static triage and dynamic validation"
+---
+
+# Source-Aware White-Box Coordination
+
+Use this coordination playbook when repository source code is available.
+
+## Objective
+
+Increase white-box coverage by combining source-aware triage with dynamic validation. Source-aware tooling is expected by default when source is available.
+
+## Recommended Workflow
+
+1. Build a quick source map before deep exploitation, including at least one AST-structural pass (`sg`) scoped to relevant paths.
+   - For `sg` baseline, derive `sg-targets.txt` from `opengrep.json` scope first (`paths.scanned`, fallback to unique `results[].path`) and run `xargs ... sg run` on that list.
+   - Only fall back to path heuristics when opengrep scope is unavailable.
+2. Run first-pass static triage to rank high-risk paths.
+3. Use triage outputs to prioritize dynamic PoC validation.
+4. Keep findings evidence-driven: validate before you report, and say plainly what you could not validate.
+
+## Source-Aware Triage Stack
+
+- `opengrep`: fast security-first triage and custom pattern scans
+- `ast-grep` (`sg`): structural pattern hunting and targeted repo mapping
+- `gitleaks` + `trufflehog` (`filesystem` for the tree, `git file://.` for history): complementary secret detection
+- `trivy fs --scanners vuln,misconfig`: dependency and misconfiguration checks
+
+Coverage target per repository:
+- one `opengrep` pass
+- one AST structural pass (`sg`)
+- one secrets pass (`gitleaks` and/or `trufflehog`)
+- one `trivy fs` pass
+
+## Agent Delegation Guidance
+
+- Keep hunters specialized by vulnerability or component.
+- For source-heavy subtasks, name `source_aware_sast` in the hunter's brief.
+- Use source findings to shape payloads and endpoint selection for dynamic testing.
+
+## Validation Guardrails
+
+- Static findings are hypotheses until validated.
+- Dynamic exploitation evidence is still required before vulnerability reporting.
+- Keep scanner output concise, deduplicated, and mapped to concrete code locations.

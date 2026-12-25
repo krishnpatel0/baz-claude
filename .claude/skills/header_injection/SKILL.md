@@ -1,0 +1,174 @@
+---
+name: header_injection
+description: "HTTP header injection testing covering CRLF / response splitting, cache poisoning, Host-header confusion, cookie fixation, and proxy / forwarding header smuggling"
+---
+
+# HTTP Header Injection
+
+Header injection turns user input into protocol-level control: response splitting, cache poisoning, session fixation, authentication bypass, and downstream parser confusion can trace back to a server-controlled header value that was not normalized. The bug usually lives in middle layers — frameworks that copy a request value into a response header, proxies that trust forwarded headers, caches keyed on something the attacker influences. Impact depends on which downstream component consumes the injected field and how.
+
+## Attack Surface
+
+**Input shapes that reach headers**
+- Query/body/path values echoed into `Set-Cookie`, `Location`, `Content-Type`, `Content-Disposition`, `Link`, custom `X-*`
+- Request headers re-emitted into responses (Referer, User-Agent, X-Forwarded-*, custom correlation IDs)
+- Webhook / callback flows where the server constructs outbound requests using user-supplied URLs (Host, Referer)
+- Outbound email headers (To/From/Subject) populated from user input
+
+**Code patterns that enable injection**
+- Direct concatenation of user input into header values without CR/LF stripping
+- Frameworks that accept header values as strings and serialize verbatim (no normalization)
+- Proxy chains trusting `X-Forwarded-*` / `Forwarded` / `X-Real-IP` set by an upstream that anyone can spoof
+- `X-HTTP-Method-Override` and similar method-shaping headers respected past auth layers
+
+**Transports and parser layers**
+- HTTP/1.0, HTTP/1.1, HTTP/2, HTTP/3 each parse framing differently
+- CDN / reverse proxy → application server (where each side may disagree on framing)
+- Chunked transfer encoding boundaries and multipart/form-data delimiters
+
+## High-Value Targets
+
+- Password-reset and account-recovery flows (Host header determines the link sent to the user)
+- OAuth / SSO redirect endpoints (`Location`, `redirect_uri` echoes)
+- Auth gateways that trust `X-Forwarded-For` / `X-Real-IP` for IP allowlists or rate limits
+- CDN / WAF caches (poisoning a public cache with a per-user response)
+- Multi-tenant routing keyed on Host or `X-Tenant-Id`
+- File-download endpoints (`Content-Disposition` filename derived from user input)
+- Outbound notification / email systems where user input lands in the message header
+
+## Reconnaissance
+
+### Header Inventory
+
+- Enumerate every response header that varies with input — flip query / body / cookie values and diff `Set-Cookie`, `Location`, `Content-Type`, `Content-Disposition`, `ETag`, `Vary`, custom `X-*`
+- For each varying header, identify the source field (user-controlled vs. server-derived)
+- Look for request headers reflected into responses (Referer in error pages, User-Agent in correlation IDs, X-Forwarded-Host echoed back)
+
+### CR/LF and Whitespace Variants
+
+- Bare LF (`%0a`), bare CR (`%0d`), CRLF (`%0d%0a`)
+- Double encoding (`%250d%250a`) for WAFs that decode once
+- Overlong UTF-8 of CR/LF (`%c0%8d`, `%c0%8a`) — invalid per spec but accepted by some parsers
+- Unicode line/paragraph separators (`%e2%80%a8` U+2028, `%e2%80%a9` U+2029) — sometimes folded to LF by intermediaries
+- Tab (`%09`) — RFC 7230 allows tabs in field values, useful for sneaking past simple `\s+` filters
+- Null byte (`%00`) — can truncate the header value in some parsers
+
+### Parser and Server Fingerprinting
+
+- `Server`, `Via`, `X-Powered-By`, `X-AspNet-Version`, `X-Served-By`, `CF-Ray`, `X-Amzn-RequestId` reveal the stack
+- `Vary`, `Age`, `X-Cache`, `CF-Cache-Status` reveal caching layer and key composition
+- Same payload over HTTP/1.1 vs HTTP/2 vs chunked — diff status, headers, body length to map parsing differences
+- Compare `Host` and `X-Forwarded-Host` precedence: send both with different values and observe which wins in redirects, links, log entries
+
+## Key Vulnerabilities
+
+### CRLF Response Splitting
+
+Inject `\r\n\r\n` to terminate the current response and prepend a second attacker-controlled response. Cache or downstream proxy may key on the first response and serve the second to other users.
+
+```
+GET /redirect?cb=<random>&to=foo%0d%0aSet-Cookie:%20bz=1%0d%0a%0d%0a<html>bz-marker</html> HTTP/1.1
+```
+
+Behind a shared cache keep the cache buster on every splitting probe, so no visitor receives your response.
+
+Request smuggling is a separate request-boundary vulnerability involving disagreement between two HTTP parsers, not simply response header injection at the request layer. Load `http_request_smuggling` when conflicting lengths, transfer coding, HTTP/2 downgrades, or connection desynchronization are in scope.
+
+### Cache Poisoning
+
+- **Unkeyed input → keyed response**: input that influences the response body but not the cache key (an `X-Forwarded-Host` echoed in a link, an unkeyed query parameter reflected in HTML)
+- **`Vary` manipulation**: inject a `Vary` header to over-fragment the cache (DoS-flavored) or under-fragment it (cross-user serving)
+- **`X-Forwarded-Proto` / `X-Forwarded-Host` poisoning**: backend uses these to build canonical URLs in the response; CDN caches the response with attacker-controlled links
+- **`Cache-Control` injection**: flip `private` to `public` (or vice versa) to change cache eligibility; inject `max-age=999999` for persistent poisoning, or `max-age=0` / `no-cache` to flush — `Age` is generated by the cache itself and isn't a freshness control, don't bother with it
+- **Web cache deception**: trick the cache into storing an authenticated response at a public-looking URL (`/account/profile.css`) by appending a cacheable extension
+
+## Bypass Techniques
+
+**Encoding**
+- URL-encode (`%0d%0a`) and double-encode (`%250d%250a`) for WAFs that decode the wrong number of times
+- Mix encodings within one payload: `%0d%0A`, `%0D\n`, alternating case
+- Newline-equivalent Unicode: U+2028 / U+2029 (sometimes folded to LF), overlong UTF-8 of CR/LF
+
+**Header normalization edges**
+- Leading / trailing whitespace and tabs in header names and values
+- Header folding (obs-fold per RFC 7230 — formally obsolete, but some parsers still accept continuation lines starting with whitespace)
+- Duplicate headers — RFC says join with `,`; in practice servers pick first, last, or differ from the proxy in front of them
+
+**Method and method-override**
+- `X-HTTP-Method-Override: PUT` (and `X-Method-Override`, `X-HTTP-Method`) to reach state-changing handlers when the framework consults the override before applying method-based authorization
+- Effective from server-side or non-browser clients (curl, internal tooling, server-to-server proxies); from a browser the header is non-safelisted and triggers a CORS preflight, so it isn't a CSRF primitive on its own
+
+**Header name games**
+- Case mangling for filters that key off exact casing
+- Null byte truncation in header name (`X-Forwarded-For\x00Evil`) on parsers that stop at NUL
+
+## Testing Methodology
+
+1. **Inventory varying headers** — enumerate every response header whose value moves with input
+2. **Probe CR/LF normalization** — inject `%0d%0a` (and the encoding variants) into each varying header source; observe whether the second line lands as a real header
+3. **Test Host / X-Forwarded-Host** — submit a password-reset or any link-generating flow with attacker-controlled Host; confirm the link in the response or follow-up email
+4. **Probe forwarding headers** — spoof `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP`, `CF-Connecting-IP` against IP-restricted endpoints (admin, rate-limited)
+5. **Test cache key / response content split** — find inputs that change the body but not the cache key; confirm a second request from a different session sees the poisoned response
+6. **Test method override** — `X-HTTP-Method-Override` paired with state-changing endpoints reachable via POST or GET
+7. **Route framing discrepancies** — if evidence indicates request-boundary disagreement, switch to `http_request_smuggling`
+8. **Cross-protocol** — replay payloads over HTTP/1.1 and HTTP/2; diff behavior
+9. **Trace internal reprocessing** — where response headers can cause subrequests/internal redirects, diff retained fields and final handler selection
+
+
+## False Positives
+
+- Headers that vary by input but are correctly keyed in the cache (intentional personalization, Vary set correctly)
+- `X-Forwarded-*` reflected back but only used for logging — not a security boundary, may not be exploitable
+- Browsers blocking `Location: javascript:` or `Location: data:` — capability exists in the protocol but most modern browsers refuse to navigate
+- CRLF appearing in response headers but stripped by an outer proxy before reaching any client or cache
+
+
+## Pro Tips
+
+1. The fastest win is usually Host / `X-Forwarded-Host` in a password-reset or OAuth flow — try first, costs one request
+2. For cache poisoning, find the *unkeyed* input first (header that influences body but not cache key); the rest follows
+3. `X-HTTP-Method-Override` is high-yield against backends that route on it before checking method-based auth — most useful from server-side / non-browser callers (it triggers CORS preflight in a browser, so not a CSRF primitive)
+4. If a header test exposes message-boundary disagreement, switch to the dedicated request-smuggling workflow and identify the proxy → backend pair
+5. `X-Original-URL` / `X-Rewrite-URL` against IIS / ASP.NET admin endpoints is still a high-yield bypass
+6. Before claiming a CRLF win, verify the second line landed as a real header in the cache or downstream consumer — many servers strip CRLF silently
+7. Outbound email flows are a separate but related surface — user input flowing into SMTP headers (To, Cc, Subject, Reply-To) is its own injection class with the same root cause
+
+## Probe → signal (quick)
+
+| Probe | Vulnerable signal |
+|---|---|
+| `Host: attacker.tld` (and `X-Forwarded-Host`, `X-Host`, `X-Forwarded-Server`, `Forwarded: host=`) on password reset, email verification, invite, absolute-link pages | links/emails/redirects built with `attacker.tld` — reset token poisoning (`account_takeover`) |
+| Duplicate `Host` headers, absolute-URI request line `GET https://target/ HTTP/1.1` + `Host: attacker` | routing vs link-building disagree |
+| Host on a cacheable page | poisoned cached response (`cache_poisoning`) |
+| `%0d%0aSet-Cookie:%20baz=1` in redirect params / header-reflected values | injected header in the response (CRLF) |
+| `%0d%0a%0d%0a<script>...` | response splitting → XSS |
+| Unicode newlines (CRLF = `%E5%98%8D%E5%98%8A`, U+560D U+560A) on servers that cut characters to their low byte | CRLF via encoding |
+| Email headers: `name%0aBcc: you@yours` in contact/invite forms | extra recipients (SMTP header injection) |
+
+## Real-world patterns
+
+`search_reports(query="host header password reset")`, `query="crlf injection"`:
+
+- Concrete CMS #226659 — password reset link hijacking via Host header poisoning.
+- Shopify #1096609 — Host header cache poisoning causing DoS ($2,900); #2279572 — header injection in pitchfork + Rack 3.
+- Internet Bug Bounty #590020 — CRLF injection in Python's urllib.
+- Aiven #1200647 — Grafana RCE via SMTP server parameter injection ($5,000).
+
+## Proof standard
+
+- Host poisoning: the email your second account received with the attacker-host link (screenshot/raw), or your listener receiving the token.
+- CRLF: raw response headers showing your injected header/body.
+- Forwarding-header trust: the same request denied without the header and allowed with it.
+- Cache poisoning: a clean fetch of a cache-busted URL serving your marker (`cache_poisoning`). A transient anomaly with no durable artifact (email, cached response, session change) is not a finding.
+
+## Triage reality
+
+- Rejected: Host reflected in a page with no security effect, CRLF in a header the browser never sees, SMTP injection without delivery proof.
+- Paid: reset-token theft, cache poisoning of shared pages, response splitting to XSS.
+
+## Reference files
+
+Longer material moved out of this file word for word. Load one when you need it, e.g. `references/key_vulnerabilities.md`:
+
+- `references/key_vulnerabilities.md` — the rest of "Key Vulnerabilities": Host Header Confusion; Cookie / Set-Cookie Manipulation; Proxy and Forwarding Header Spoofing; Content-Type / Encoding Confusion; Internal Redirect and Handler Confusion; XSS via Response Headers; Open Redirect via Headers; HTTP/2 Pseudo-Header and Frame Confusion.
+- `references/disclosed_report_tells.md` — disclosed-report case write-ups: the full "Tells from disclosed reports" section.

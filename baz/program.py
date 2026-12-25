@@ -1,0 +1,998 @@
+"""Import a bug bounty program (``--program URL``): scope, rules and targets.
+
+Supports HackerOne (hacker API: ``H1_API_USERNAME`` + ``H1_API_TOKEN``),
+Bugcrowd (the engagement brief JSON; ``BUGCROWD_SESSION`` for private ones),
+Intigriti (the public program API) and YesWeHack (the program API;
+``YESWEHACK_TOKEN`` for private ones).
+
+Every platform is normalised into one :class:`Program`:
+
+- in-scope, bounty-eligible web assets (URLs, domains, wildcards, IPs) become
+  scan targets;
+- other in-scope assets (Android/iOS apps, smart contracts, source code, CIDRs,
+  anything whose identifier is not a clean host) are listed for the agents;
+- out-of-scope hosts become exclusions the surface inventory enforces;
+- the policy text and the full scope table are saved under
+  ``~/.baz/programs/<platform>-<handle>/`` and placed in the sandbox at
+  ``/workspace/program/``.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+# Field name -> variable, as in ~/.baz/cli-config.json and the environment.
+_KEYS = {
+    "hackerone_username": "H1_API_USERNAME",
+    "hackerone_api_token": "H1_API_TOKEN",
+    "bugcrowd_username": "BUGCROWD_USERNAME",
+    "bugcrowd_session": "BUGCROWD_SESSION",
+    "intigriti_username": "INTIGRITI_USERNAME",
+    "intigriti_api_token": "INTIGRITI_API_TOKEN",
+    "yeswehack_username": "YESWEHACK_USERNAME",
+    "yeswehack_token": "YESWEHACK_TOKEN",
+}
+
+
+def load_settings() -> SimpleNamespace:
+    try:
+        saved = json.loads((Path.home() / ".baz" / "cli-config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    saved = saved.get("env", saved)
+    return SimpleNamespace(**{k: os.environ.get(v) or saved.get(v) for k, v in _KEYS.items()})
+
+
+_INNER_WILDCARD = re.compile(r"^(?:[a-z0-9-]+\.)+\*(?:\.[a-z0-9-]+)+$")
+
+
+def apex_of(host: str) -> str:
+    parts = host.split(".")
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in {"co", "com", "ac", "gov", "org"}:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def _rule_score(pattern: str, host: str) -> int:
+    """How specifically ``pattern`` names ``host``; -1 when it does not match.
+
+    An exact host beats any wildcard; an inner wildcard (``status.*.example.com``)
+    beats a leading one, since it pins labels on both sides; a longer leading
+    wildcard beats a shorter one.
+    """
+    if pattern.startswith("*."):
+        base = pattern[2:]
+        return len(base) if host == base or host.endswith("." + base) else -1
+    if "*" in pattern:
+        regex = re.escape(pattern).replace(r"\*", r"[a-z0-9-]+(?:\.[a-z0-9-]+)*")
+        return 500 + len(pattern) if re.fullmatch(regex, host) else -1
+    return 1000 + len(pattern) if host == pattern else -1
+
+
+def host_of(value: str) -> str:
+    """Lower-case hostname of a URL or bare host (``*.`` and ports stripped).
+
+    Only the first word counts: agents paste httpx lines such as
+    ``data.mona.co (status=200 title="" server=cloudflare)``, and keeping the
+    rest made 240 hosts of one scan unmatchable against scope, so they were
+    never required to be tested. Anything that is not a valid host name gives "".
+    """
+    words = value.strip().split()
+    if not words:
+        return ""
+    raw = words[0].strip("()<>,;'\"`")
+    if "://" not in raw:
+        raw = "http://" + raw
+    try:
+        host = urlsplit(raw).hostname or ""
+    except ValueError:
+        return ""
+    host = host.lower().removeprefix("*.").strip(".")
+    return host if _HOST_RE.fullmatch(host) else ""
+
+
+def host_pattern(value: str) -> str:
+    """``host``, ``*.domain`` or ``a.*.domain`` for a host, wildcard or URL; "" otherwise."""
+    raw = value.strip().lower()
+    bare = raw.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+    if _INNER_WILDCARD.match(bare):
+        return bare
+    wildcard = raw.startswith("*.") or "://*." in raw
+    name = host_of(raw)
+    return f"*.{name}" if wildcard and name else name
+
+
+def excluded_by(host: str, includes: list[str], excludes: list[str]) -> bool:
+    """Whether the most specific rule naming ``host`` puts it out of scope (ties exclude)."""
+    name = host_of(host)
+    best_exclude = max((_rule_score(host_pattern(p), name) for p in excludes), default=-1)
+    if best_exclude < 0:
+        return False
+    best_include = max((_rule_score(host_pattern(p), name) for p in includes), default=-1)
+    return best_exclude >= best_include
+
+
+PROGRAMS_DIR = Path.home() / ".baz" / "programs"
+_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) program-import"
+_TIMEOUT = 45.0
+
+# Research email aliases: each forwards to the researcher's own mailbox.
+ALIAS_DOMAINS = {
+    "hackerone": "wearehackerone.com",
+    "bugcrowd": "bugcrowdninja.com",
+    "intigriti": "intigriti.me",
+    "yeswehack": "yeswehack.ninja",
+}
+PLATFORM_NAMES = {
+    "hackerone": "HackerOne",
+    "bugcrowd": "Bugcrowd",
+    "intigriti": "Intigriti",
+    "yeswehack": "YesWeHack",
+}
+# Asset kinds that become scan targets.
+WEB_KINDS = ("web", "wildcard", "ip")
+
+
+class ProgramImportError(ValueError):
+    """The program could not be imported; the message says why and what to set."""
+
+
+@dataclass
+class Asset:
+    kind: str  # web, wildcard, ip, cidr, android, ios, contract, source, executable, other
+    identifier: str
+    in_scope: bool = True
+    bounty: bool = True
+    severity: str = ""
+    notes: str = ""
+
+
+@dataclass
+class Program:
+    platform: str
+    handle: str
+    name: str
+    url: str
+    offers_bounty: bool
+    policy: str
+    assets: list[Asset] = field(default_factory=list)
+    # Out-of-scope statements as the program wrote them (hosts and free text).
+    out_of_scope: list[str] = field(default_factory=list)
+    requirements: list[str] = field(default_factory=list)
+
+    @property
+    def key(self) -> str:
+        return f"{self.platform}-{re.sub(r'[^a-z0-9_.-]+', '-', self.handle.lower()).strip('-')}"
+
+
+# --- URL parsing -----------------------------------------------------------------
+
+
+def parse_program_url(url: str) -> tuple[str, str]:
+    """``(platform, handle)`` for a program page URL; Intigriti handles are ``company/program``."""
+    raw = url.strip()
+    if "://" not in raw:
+        raw = "https://" + raw
+    parts = urlsplit(raw)
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    segs = [s for s in parts.path.split("/") if s]
+    if host == "hackerone.com" and segs:
+        return "hackerone", segs[0]
+    if host == "bugcrowd.com" and segs:
+        if segs[0] == "engagements" and len(segs) > 1:
+            if segs[1] == "invites" and len(segs) > 2:
+                return "bugcrowd", f"invites/{segs[2]}"
+            return "bugcrowd", segs[1]
+        return "bugcrowd", segs[0]
+    if host == "app.intigriti.com":
+        if segs and segs[0] == "researcher":
+            segs = segs[1:]
+        if len(segs) >= 3 and segs[0] == "programs":
+            return "intigriti", f"{segs[1]}/{segs[2]}"
+    if host == "yeswehack.com" and len(segs) >= 2 and segs[0] == "programs":
+        return "yeswehack", segs[1]
+    raise ProgramImportError(
+        f"Unrecognised program URL: {url}. Expected a HackerOne, Bugcrowd, Intigriti or "
+        "YesWeHack program page, e.g. https://hackerone.com/<handle>, "
+        "https://bugcrowd.com/engagements/<handle>, "
+        "https://app.intigriti.com/programs/<company>/<program>/detail or "
+        "https://yeswehack.com/programs/<slug>."
+    )
+
+
+# --- identifiers -----------------------------------------------------------------
+
+_HOST_RE = re.compile(r"^(\*\.)?([a-z0-9_-]+\.)+[a-z][a-z0-9-]{1,62}$")
+_GROUP_RE = re.compile(r"\(([^()]*\|[^()]*)\)|\[([^\[\]]*\|[^\[\]]*)\]")
+_MAX_EXPANSIONS = 64
+
+
+def expand_identifier(identifier: str) -> list[str]:
+    """Split an asset identifier into candidates and expand ``(a|b)`` / ``[a | b]`` groups.
+
+    ``https://www.decathlon.(fr|ch)`` -> two URLs; ``"url1  url2"`` -> two items. Groups
+    are expanded before splitting, since ``[it | fr]`` holds spaces. An option such as
+    ``…`` survives as a candidate that names no host, so the asset is also listed for
+    the agents to read in full.
+    """
+    expanded: list[str] = []
+    pending = [identifier.strip()]
+    while pending and len(expanded) < _MAX_EXPANSIONS:
+        item = pending.pop(0)
+        match = _GROUP_RE.search(item)
+        if not match:
+            expanded.append(item)
+            continue
+        options = (match.group(1) or match.group(2) or "").split("|")
+        pending.extend(
+            item[: match.start()] + opt.strip() + item[match.end() :]
+            for opt in options
+            if opt.strip()
+        )
+    out: list[str] = []
+    for item in expanded:
+        out.extend(p for p in re.split(r"[\s,]+", item) if p and p not in out)
+    return out[:_MAX_EXPANSIONS]
+
+
+# The first label of a host the program means as "your own" one, not a real host:
+# your-store.myshopify.com, yourcompany.atlassian.net, example.okta.com.
+_PLACEHOLDER_LABEL = re.compile(
+    r"(?i)^(?:your|yours)(?:[-_]?[a-z0-9]+)*$|^(?:[a-z0-9]+[-_])+your(?:[-_][a-z0-9]+)*$"
+    r"|^(?:example|placeholder|sample|x{3,})$"
+)
+
+
+def is_placeholder(identifier: str) -> bool:
+    """Whether an identifier names a host only as a pattern for the researcher's own."""
+    raw = identifier.strip()
+    if re.search(r"[<>{}%#]|\[[^\]]*\]", raw):
+        return True
+    host = (urlsplit(raw if "://" in raw else "https://" + raw).hostname or "").lower()
+    labels = host.removeprefix("*.").split(".")
+    # Only a subdomain stands in for "your own": example.com itself is a real domain.
+    return len(labels) >= 3 and bool(_PLACEHOLDER_LABEL.match(labels[0]))
+
+
+_INNER_WILDCARD = re.compile(r"^(?:[a-z0-9-]+\.)+\*(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]{1,62}$")
+
+
+def is_inner_wildcard(host: str) -> bool:
+    """``api.*.example.com``: a wildcard in the middle of a host name.
+
+    The ``*`` stands for one or more labels. Recon enumerates the hosts under
+    the domain after it, and only the hosts matching the whole pattern are in
+    scope (the surface inventory enforces it).
+    """
+    return bool(_INNER_WILDCARD.match(host.lower()))
+
+
+def inner_wildcard_base(pattern: str) -> str:
+    """The domain an inner wildcard enumerates under: ``api.*.example.com`` -> ``example.com``."""
+    return pattern.rsplit("*.", 1)[-1]
+
+
+def target_for(identifier: str) -> str | None:
+    """A clean scan target (host, ``*.domain``, IP or URL) for one candidate, or None."""
+    raw = identifier.strip().strip("'\"<>")
+    if not raw or is_placeholder(raw):
+        return None
+    # ``*ubereats.com`` means every host under ubereats.com.
+    raw = re.sub(r"^\*(?=[a-z0-9])", "*.", raw, flags=re.IGNORECASE)
+    has_scheme = "://" in raw
+    try:
+        parts = urlsplit(raw if has_scheme else "https://" + raw)
+        host = (parts.hostname or "").lower().strip(".")
+    except ValueError:  # brackets and other text that is not a URL
+        return None
+    if not host:
+        return None
+    if _is_ip(host):
+        return host if not parts.path.strip("/*") else f"{parts.scheme}://{host}{parts.path}"
+    if is_inner_wildcard(host):
+        return host  # api.*.example.com: a wildcard, it covers every path
+    if not _HOST_RE.match(host) or "*" in host[2:]:
+        return None
+    path = parts.path.rstrip("*.")
+    if host.startswith("*."):
+        return host  # a wildcard covers every path
+    if has_scheme and path.strip("/"):
+        return f"{parts.scheme}://{host}{path}"
+    return host
+
+
+def _is_ip(value: str) -> bool:
+    return bool(re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", value)) and all(
+        int(p) < 256 for p in value.split(".")
+    )
+
+
+def exclusion_patterns(program: Program) -> list[str]:
+    """Host patterns (``host`` or ``*.domain``) the program puts out of scope.
+
+    Only web assets and statements that are a host or URL count. An app
+    package (``com.defi.wallet``) or a named product ("Crypto.com Wallet
+    Extension") is not a host: read as one, the extension excluded
+    ``crypto.com`` and with it the in-scope ``*.crypto.com`` wildcard.
+    """
+    statements = [s for s in program.out_of_scope if _is_host_statement(s)]
+    statements.extend(
+        a.identifier for a in program.assets if not a.in_scope and a.kind in WEB_KINDS
+    )
+    patterns: list[str] = []
+    for statement in statements:
+        for candidate in expand_identifier(statement):
+            target = target_for(candidate)
+            if target is None or "/" in target:
+                continue
+            if target not in patterns:
+                patterns.append(target)
+    return patterns
+
+
+def _targetable(program: Program, asset: Asset) -> bool:
+    """An in-scope web asset that pays, or any in-scope web asset of a program
+    that pays nothing (a disclosure program: nothing there is bounty-eligible)."""
+    return (
+        asset.in_scope and asset.kind in WEB_KINDS and (asset.bounty or not program.offers_bounty)
+    )
+
+
+def scan_targets(program: Program) -> list[str]:
+    """In-scope, bounty-eligible web assets as ``--target`` strings."""
+    targets: list[str] = []
+    for asset in program.assets:
+        if not _targetable(program, asset):
+            continue
+        for candidate in expand_identifier(asset.identifier):
+            target = target_for(candidate)
+            if target and target not in targets:
+                targets.append(target)
+    if not targets:
+        targets = _wildcards_in_notes(program)
+    excludes = exclusion_patterns(program)
+    return [t for t in targets if not _excluded_target(t, targets, excludes)]
+
+
+_NOTE_WILDCARD = re.compile(r"\*\.[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", re.IGNORECASE)
+
+
+def _wildcards_in_notes(program: Program) -> list[str]:
+    """Wildcards an in-scope asset names only in its note ("IBM Websites": ``*.ibm.com``).
+
+    The last resort when no asset identifier is a host. Only wildcards: a note
+    also names hosts to stay away from or to report elsewhere.
+    """
+    found: list[str] = []
+    for asset in program.assets:
+        if not asset.in_scope or not (asset.bounty or not program.offers_bounty):
+            continue
+        for match in _NOTE_WILDCARD.findall(asset.notes):
+            target = target_for(match.lower())
+            if target and target not in found:
+                found.append(target)
+    return found
+
+
+def _is_host_statement(statement: str) -> bool:
+    """A statement naming hosts or URLs (``a.com``, ``https://x/y``, ``(a|b).com``), not prose."""
+    text = statement.strip()
+    return bool(text) and (not re.search(r"\s", text) or bool(_GROUP_RE.search(text)))
+
+
+def _excluded_target(target: str, includes: list[str], excludes: list[str]) -> bool:
+    """Whether an exclusion removes a scan target.
+
+    A wildcard or a URL with a path is more specific about what the program
+    wants tested than a bare-host exclusion of its apex; only an excluding
+    wildcard that covers its host removes it.
+    """
+    if not excluded_by(target, includes, excludes):
+        return False
+    parts = urlsplit(target if "://" in target else "https://" + target)
+    if not (target.startswith("*.") or parts.path.strip("/")):
+        return True
+    host = (parts.hostname or "").lower().removeprefix("*.")
+    return any(
+        p.startswith("*.") and (host == p[2:] or host.endswith("." + p[2:])) for p in excludes
+    )
+
+
+def unresolved_assets(program: Program) -> list[Asset]:
+    """In-scope assets that are not scan targets: apps, contracts, code, odd identifiers."""
+    rest: list[Asset] = []
+    for asset in program.assets:
+        if not asset.in_scope:
+            continue
+        if _targetable(program, asset):
+            candidates = expand_identifier(asset.identifier)
+            if candidates and all(target_for(c) for c in candidates):
+                continue
+        rest.append(asset)
+    return rest
+
+
+# --- platforms ---------------------------------------------------------------------
+
+
+def _get_json(client: httpx.Client, url: str, **kwargs: Any) -> Any:
+    try:
+        response = client.get(url, **kwargs)
+    except httpx.HTTPError as exc:
+        raise ProgramImportError(f"Could not reach {url}: {exc}") from exc
+    if response.status_code in (401, 403):
+        raise ProgramImportError(f"{url} refused the request ({response.status_code}).")
+    if response.status_code == 404:
+        raise ProgramImportError(f"{url}: program not found (404), or it is private.")
+    if response.status_code >= 400:
+        raise ProgramImportError(f"{url} returned HTTP {response.status_code}.")
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise ProgramImportError(f"{url} did not return JSON.") from exc
+
+
+_H1_KINDS = {
+    "URL": "web",
+    "DOMAIN": "web",
+    "WILDCARD": "wildcard",
+    "IP_ADDRESS": "ip",
+    "CIDR": "cidr",
+    "GOOGLE_PLAY_APP_ID": "android",
+    "OTHER_APK": "android",
+    "APPLE_STORE_APP_ID": "ios",
+    "OTHER_IPA": "ios",
+    "TESTFLIGHT": "ios",
+    "SMART_CONTRACT": "contract",
+    "SOURCE_CODE": "source",
+    "DOWNLOADABLE_EXECUTABLES": "executable",
+    "WINDOWS_APP_STORE_APP_ID": "executable",
+}
+
+
+def _hackerone(handle: str, settings: SimpleNamespace, client: httpx.Client) -> Program:
+    if not (settings.hackerone_username and settings.hackerone_api_token):
+        raise ProgramImportError(
+            "HackerOne needs H1_API_USERNAME and H1_API_TOKEN (HackerOne -> Settings -> API "
+            "token) in the environment or ~/.baz/cli-config.json."
+        )
+    auth = (settings.hackerone_username, settings.hackerone_api_token)
+    base = f"https://api.hackerone.com/v1/hackers/programs/{handle}"
+    data = _get_json(client, base, auth=auth)
+    attrs = data.get("attributes") or {}
+    offers = bool(attrs.get("offers_bounties"))
+    scopes: list[dict[str, Any]] = []
+    next_url: str | None = f"{base}/structured_scopes?page%5Bsize%5D=100"
+    while next_url:
+        page = _get_json(client, next_url, auth=auth)
+        scopes.extend(page.get("data") or [])
+        next_url = (page.get("links") or {}).get("next")
+    assets = []
+    for item in scopes:
+        a = item.get("attributes") or {}
+        assets.append(
+            Asset(
+                kind=_H1_KINDS.get(str(a.get("asset_type") or ""), "other"),
+                identifier=str(a.get("asset_identifier") or ""),
+                in_scope=bool(a.get("eligible_for_submission")),
+                bounty=offers and bool(a.get("eligible_for_bounty")),
+                severity=str(a.get("max_severity") or ""),
+                notes=str(a.get("instruction") or ""),
+            )
+        )
+    return Program(
+        platform="hackerone",
+        handle=handle,
+        name=str(attrs.get("name") or handle),
+        url=f"https://hackerone.com/{handle}",
+        offers_bounty=offers,
+        policy=str(attrs.get("policy") or ""),
+        assets=assets,
+    )
+
+
+_BC_KINDS = {"website": "web", "api": "web", "android": "android", "ios": "ios", "network": "ip"}
+
+
+def _strip_html(text: str) -> str:
+    text = re.sub(r"<br\s*/?>|</p>|</li>|</h\d>", "\n", text or "", flags=re.IGNORECASE)
+    text = re.sub(r"<li[^>]*>", "- ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    return re.sub(r"\n{3,}", "\n\n", html.unescape(text)).strip()
+
+
+def _bugcrowd_note(group: dict[str, Any], target: dict[str, Any], identifier: str) -> str:
+    """The scope group and the target's own description, without repeating the identifier."""
+    parts = []
+    group_name = str(group.get("name") or "").strip()
+    if group_name and group_name.lower() not in identifier.lower():
+        parts.append(f"[{group_name}]")
+    name = str(target.get("name") or "").strip()
+    if name and name != identifier.strip():
+        parts.append(name)
+    description = str(target.get("description") or "").strip()
+    if description:
+        parts.append(description)
+    return _strip_html(" ".join(parts))
+
+
+def _bugcrowd(handle: str, settings: SimpleNamespace, client: httpx.Client) -> Program:
+    session = settings.bugcrowd_session
+    cookies = {"Cookie": f"_bugcrowd_session={session}"} if session else {}
+    page_url = f"https://bugcrowd.com/engagements/{handle}"
+    try:
+        page = client.get(page_url, headers=cookies)
+    except httpx.HTTPError as exc:
+        raise ProgramImportError(f"Could not reach {page_url}: {exc}") from exc
+    if page.status_code >= 400:
+        raise ProgramImportError(
+            f"{page_url} returned HTTP {page.status_code}"
+            + ("" if cookies else " (a private engagement needs BUGCROWD_SESSION)")
+        )
+    brief_path = None
+    for raw in re.findall(r'data-api-endpoints="([^"]*)"', page.text):
+        try:
+            endpoints = json.loads(html.unescape(raw))
+        except ValueError:
+            continue
+        brief_path = (endpoints.get("engagementBriefApi") or {}).get("getBriefVersionDocument")
+        if brief_path:
+            break
+    if not brief_path:
+        raise ProgramImportError(
+            f"{page_url}: no program brief found"
+            + ("" if cookies else " (a private engagement needs BUGCROWD_SESSION)")
+        )
+    doc = _get_json(
+        client,
+        f"https://bugcrowd.com{brief_path}.json",
+        headers={**cookies, "Accept": "application/json"},
+    )
+    data = doc.get("data") or {}
+    brief = data.get("brief") or {}
+    assets: list[Asset] = []
+    out_of_scope: list[str] = []
+    any_paid = False
+    for group in data.get("scope") or []:
+        reward = group.get("rewardRange") or {}
+        paid = any(v for k, v in reward.items() if k.endswith("Cents"))
+        any_paid = any_paid or paid
+        in_scope = bool(group.get("inScope"))
+        for target in group.get("targets") or []:
+            identifier = str(
+                target.get("uri") or target.get("ipAddress") or target.get("name") or ""
+            )
+            if not identifier.strip():
+                continue
+            if not in_scope:
+                out_of_scope.append(identifier)
+            kind = _BC_KINDS.get(str(target.get("category") or ""), "other")
+            if kind == "web" and "*" in identifier:
+                kind = "wildcard"
+            assets.append(
+                Asset(
+                    kind=kind,
+                    identifier=identifier,
+                    in_scope=in_scope,
+                    bounty=paid,
+                    severity="",
+                    notes=_bugcrowd_note(group, target, identifier),
+                )
+            )
+    policy = "\n\n".join(
+        _strip_html(str(brief.get(k) or ""))
+        for k in ("description", "targetsOverview", "additionalInformation")
+        if brief.get(k)
+    )
+    return Program(
+        platform="bugcrowd",
+        handle=handle,
+        name=str(brief.get("name") or handle),
+        url=page_url,
+        offers_bounty=any_paid,
+        policy=policy,
+        assets=assets,
+        out_of_scope=out_of_scope,
+    )
+
+
+_IT_KINDS = {1: "web", 2: "android", 3: "ios", 4: "cidr", 5: "other", 6: "other", 7: "wildcard"}
+_IT_OUT_OF_SCOPE_TIER = 5
+
+
+def _latest(versions: Any) -> Any:
+    items = [v for v in versions or [] if isinstance(v, dict)]
+    if not items:
+        return {}
+    return max(items, key=lambda v: v.get("createdAt") or 0).get("content") or {}
+
+
+def _intigriti(handle: str, settings: SimpleNamespace, client: httpx.Client) -> Program:
+    company, _, program = handle.partition("/")
+    headers = {"Accept": "application/json"}
+    if settings.intigriti_api_token:
+        headers["Authorization"] = f"Bearer {settings.intigriti_api_token}"
+    url = f"https://app.intigriti.com/api/core/public/programs/{company}/{program}"
+    data = _get_json(client, url, headers=headers)
+    paid_tiers = {
+        row.get("bountyTierId")
+        for row in (_latest(data.get("bountyTables")).get("bountyRows") or [])
+        if isinstance(row, dict)
+    }
+    assets: list[Asset] = []
+
+    def add(item: dict[str, Any], *, group_out: bool) -> None:
+        tier = item.get("bountyTierId")
+        out = group_out or tier == _IT_OUT_OF_SCOPE_TIER
+        assets.append(
+            Asset(
+                kind=_IT_KINDS.get(int(item.get("typeId") or 6), "other"),
+                identifier=str(item.get("name") or ""),
+                in_scope=not out,
+                bounty=(not out) and tier in paid_tiers,
+                severity=f"tier {tier}" if tier is not None else "",
+                notes=str(item.get("description") or ""),
+            )
+        )
+
+    for entry in _latest(data.get("assetsCollection")).get("assetsAndGroups") or []:
+        if entry.get("discriminator") == 2:  # a group of assets
+            group_out = "out of scope" in str(entry.get("name") or "").lower()
+            for item in entry.get("assets") or []:
+                add(item, group_out=group_out)
+        else:
+            add(entry, group_out=False)
+
+    roe = _latest(data.get("rulesOfEngagements"))
+    rules = roe.get("content") if isinstance(roe.get("content"), dict) else roe
+    requirements: list[str] = []
+    testing = (rules or {}).get("testingRequirements") or {}
+    username = settings.intigriti_username or settings.hackerone_username or "<username>"
+    if testing.get("requestHeader"):
+        requirements.append(
+            "Send this header on every request: "
+            + str(testing["requestHeader"]).replace("{Username}", username)
+        )
+    if testing.get("userAgent"):
+        requirements.append(f"User agent: {testing['userAgent']}")
+    if testing.get("intigritiMe"):
+        requirements.append("Accounts must use an @intigriti.me email alias.")
+    sections = [
+        str(data.get("description") or ""),
+        str((rules or {}).get("description") or ""),
+        _section_text(_latest(data.get("inScopes"))),
+        _section_text(_latest(data.get("outOfScopes"))),
+    ]
+    return Program(
+        platform="intigriti",
+        handle=handle,
+        name=str(data.get("name") or program),
+        url=f"https://app.intigriti.com/programs/{company}/{program}/detail",
+        offers_bounty=bool(paid_tiers),
+        policy="\n\n".join(s for s in sections if s.strip()),
+        assets=assets,
+        requirements=requirements,
+    )
+
+
+def _section_text(content: Any) -> str:
+    inner = content.get("content") if isinstance(content, dict) else content
+    return str(inner or "")
+
+
+_YWH_KINDS = {
+    "web-application": "web",
+    "api": "web",
+    "wildcard": "wildcard",
+    "ip-address": "ip",
+    "mobile-application-android": "android",
+    "mobile-application-ios": "ios",
+    "mobile-application": "other",
+    "application": "executable",
+    "smart-contract": "contract",
+}
+
+
+def _yeswehack(handle: str, settings: SimpleNamespace, client: httpx.Client) -> Program:
+    headers = {"Accept": "application/json"}
+    if settings.yeswehack_token:
+        headers["Authorization"] = f"Bearer {settings.yeswehack_token}"
+    data = _get_json(client, f"https://api.yeswehack.com/programs/{handle}", headers=headers)
+    offers = bool(data.get("bounty"))
+    assets = []
+    for scope in data.get("scopes") or []:
+        identifier = str(scope.get("scope") or "")
+        kind = _YWH_KINDS.get(str(scope.get("scope_type") or ""), "other")
+        if kind == "web" and "*" in identifier:
+            kind = "wildcard"
+        assets.append(
+            Asset(
+                kind=kind,
+                identifier=identifier,
+                bounty=offers,
+                severity=str(scope.get("asset_value") or ""),
+            )
+        )
+    requirements = []
+    if data.get("user_agent"):
+        requirements.append(f"User agent / header: {data['user_agent']}")
+    sections = [str(data.get("rules") or "")]
+    if data.get("account_access"):
+        sections.append("## Account access\n" + str(data["account_access"]))
+    if data.get("qualifying_vulnerability"):
+        sections.append(
+            "## Qualifying vulnerabilities\n"
+            + "\n".join(f"- {v}" for v in data["qualifying_vulnerability"])
+        )
+    if data.get("non_qualifying_vulnerability"):
+        sections.append(
+            "## Non-qualifying vulnerabilities\n"
+            + "\n".join(f"- {v}" for v in data["non_qualifying_vulnerability"])
+        )
+    return Program(
+        platform="yeswehack",
+        handle=handle,
+        name=str(data.get("title") or handle),
+        url=f"https://yeswehack.com/programs/{handle}",
+        offers_bounty=offers,
+        policy="\n\n".join(s for s in sections if s.strip()),
+        assets=assets,
+        out_of_scope=[str(x) for x in data.get("out_of_scope") or []],
+        requirements=requirements,
+    )
+
+
+_FETCHERS = {
+    "hackerone": _hackerone,
+    "bugcrowd": _bugcrowd,
+    "intigriti": _intigriti,
+    "yeswehack": _yeswehack,
+}
+
+
+# A page on one of these hosts is the app, extension or code it lists, never a
+# web target: the host belongs to someone else (a bare ``github.com`` in GitHub's
+# own program has no path and stays a target).
+_HOSTED_KINDS = {
+    "play.google.com": "android",
+    "apps.apple.com": "ios",
+    "itunes.apple.com": "ios",
+    "testflight.apple.com": "ios",
+    "chromewebstore.google.com": "extension",
+    "chrome.google.com": "extension",
+    "addons.mozilla.org": "extension",
+    "microsoftedge.microsoft.com": "extension",
+    "marketplace.visualstudio.com": "extension",
+    "github.com": "source",
+    "gitlab.com": "source",
+    "bitbucket.org": "source",
+    "www.npmjs.com": "source",
+    "pypi.org": "source",
+}
+
+
+def _hosted_kind(identifier: str) -> str | None:
+    raw = identifier.strip()
+    if "://" not in raw or re.search(r"\s", raw):
+        return None
+    parts = urlsplit(raw)
+    if not parts.path.strip("/*"):
+        return None
+    return _HOSTED_KINDS.get((parts.hostname or "").lower())
+
+
+def _normalise_kinds(program: Program) -> None:
+    """Name each asset by what its identifier is, not only by the platform's label.
+
+    Programs file wildcards and hosts as "Other" (``*.base.org``,
+    ``*ubereats.com``) or a wildcard as a plain domain; those are web targets
+    all the same. Only bare hosts and wildcards are promoted: an "Other" URL is
+    often a store page or repository on someone else's site.
+    """
+    for asset in program.assets:
+        if asset.kind not in ("web", "wildcard", "other"):
+            continue
+        hosted = _hosted_kind(asset.identifier)
+        if hosted:
+            asset.kind = hosted
+            continue
+        targets = [target_for(c) for c in expand_identifier(asset.identifier)]
+        if not targets or not all(targets):
+            continue
+        if asset.kind == "other" and any("/" in str(t) for t in targets):
+            continue
+        asset.kind = "wildcard" if any("*" in str(t) for t in targets) else "web"
+
+
+def fetch_program(
+    url: str, settings: SimpleNamespace, client: httpx.Client | None = None
+) -> Program:
+    platform, handle = parse_program_url(url)
+    own = client is None
+    http = client or httpx.Client(
+        timeout=_TIMEOUT, follow_redirects=True, headers={"User-Agent": _UA}
+    )
+    try:
+        program = _FETCHERS[platform](handle, settings, http)
+    finally:
+        if own:
+            http.close()
+    _normalise_kinds(program)
+    return program
+
+
+# --- output ---------------------------------------------------------------------------
+
+
+def email_alias(platform: str, settings: SimpleNamespace) -> str | None:
+    username = {
+        "hackerone": settings.hackerone_username,
+        "bugcrowd": settings.bugcrowd_username,
+        "intigriti": settings.intigriti_username,
+        "yeswehack": settings.yeswehack_username,
+    }.get(platform) or settings.hackerone_username
+    domain = ALIAS_DOMAINS.get(platform)
+    return f"{username}@{domain}" if username and domain else None
+
+
+def save_program(program: Program, root: Path | None = None) -> Path:
+    """Write policy.md and scope.json under the program's directory; returns the directory."""
+    directory = (root or PROGRAMS_DIR) / program.key
+    directory.mkdir(parents=True, exist_ok=True)
+    header = f"# {program.name} ({PLATFORM_NAMES[program.platform]})\n\n{program.url}\n\n"
+    (directory / "policy.md").write_text(header + program.policy.strip() + "\n", encoding="utf-8")
+    scope = {
+        "platform": program.platform,
+        "handle": program.handle,
+        "name": program.name,
+        "url": program.url,
+        "offers_bounty": program.offers_bounty,
+        "requirements": program.requirements,
+        "out_of_scope": program.out_of_scope,
+        "assets": [asdict(a) for a in program.assets],
+        "scan_targets": scan_targets(program),
+        "exclusions": exclusion_patterns(program),
+    }
+    (directory / "scope.json").write_text(json.dumps(scope, indent=2), encoding="utf-8")
+    # One host pattern per line, for agents to filter recon output with
+    # (wildcards become a "." suffix match: *.example.com -> .example.com).
+    # Inner wildcards (status.*.example.com) cannot be a fixed string; the brief
+    # lists them and the surface inventory enforces them.
+    exclusions = [
+        p.removeprefix("*") for p in exclusion_patterns(program) if "*" not in p.removeprefix("*.")
+    ]
+    (directory / "exclusions.txt").write_text(
+        "".join(f"{p}\n" for p in exclusions), encoding="utf-8"
+    )
+    return directory
+
+
+_KIND_HINTS = {
+    "android": "an agent with skills `asset_acquisition`, `android_apps`: fetch the APK "
+    "(official Google Play first with the configured GOOGLE_PLAY_* account; only if it is "
+    "not offered there, the vendor's own download, F-Droid, then APKPure, each checked "
+    "against the company's signing certificate), "
+    "then static analysis only (no device or emulator) and the backend APIs it calls",
+    "ios": "not tested (an iOS app needs an Apple ID and a jailbroken device): spawn "
+    "no agent for it; its backend APIs are covered by the web targets",
+    "contract": "an agent with skills `asset_acquisition`, `smart_contract_audit`: verified "
+    "source from Blockscout or Sourcify (no key), the implementation behind a proxy",
+    "source": "clone and review it (white-box skills)",
+    "cidr": "enumerate live hosts in the range at a low rate, then test them as targets",
+    "executable": "an agent with skills `asset_acquisition`, `desktop_applications`: fetch it "
+    "(vendor download, npm, PyPI, VS Code gallery), unpack and review it, never run it",
+    "extension": "an agent with skills `asset_acquisition`, `browser_extensions`: fetch it "
+    "from its store, unpack and review it, then test the backend APIs it calls",
+}
+
+
+def _cell(text: str, limit: int = 140) -> str:
+    flat = " ".join(str(text).split()).replace("|", "/")
+    return flat if len(flat) <= limit else flat[: limit - 3] + "..."
+
+
+def _unresolved_line(asset: Asset) -> str:
+    """One brief line for an in-scope asset that is not a scan target."""
+    if is_placeholder(asset.identifier):
+        hint = (
+            "a placeholder for your own instance: create one as the program says "
+            "(account agent), then test that one, never a guessed real host"
+        )
+    else:
+        hint = _KIND_HINTS.get(asset.kind, "interpret the identifier, then test what it names")
+    bounty = "bounty" if asset.bounty else "no bounty"
+    note = f" Program note: {_cell(asset.notes, 200)}" if asset.notes.strip() else ""
+    return f"- [{asset.kind}, {bounty}] {_cell(asset.identifier, 120)}: {hint}.{note}"
+
+
+def _out_of_scope_lines(program: Program) -> list[str]:
+    """The brief's out-of-scope section: excluded hosts, then everything else excluded.
+
+    Apps, repositories, extensions and products count too: a source-review
+    agent working through github.com/org/* must skip the excluded repositories.
+    """
+    excluded = exclusion_patterns(program)
+    other = [s for s in program.out_of_scope if not target_for(s) and s not in excluded]
+    other.extend(
+        a.identifier
+        for a in program.assets
+        if not a.in_scope and a.kind not in WEB_KINDS and a.identifier.strip()
+    )
+    other = list(dict.fromkeys(other))
+    if not (excluded or other):
+        return []
+    return [
+        "\nOut of scope: never send traffic to these, never download, review or test them. "
+        "Filter every host list before probing: grep -v -F -f "
+        "/workspace/program/exclusions.txt (an inner wildcard such as status.*.example.com "
+        "matches any label in its place: filter those too)",
+        *(f"- {x}" for x in excluded),
+        *(f"- {_cell(x, 200)}" for x in other),
+    ]
+
+
+def program_brief(program: Program, settings: SimpleNamespace) -> str:
+    """The program block put in front of the scan instruction (scope only, no policy)."""
+    del settings  # the platform alias now reaches agents only via RESEARCH IDENTITIES
+    platform = PLATFORM_NAMES[program.platform]
+    lines = [
+        f"BUG BOUNTY PROGRAM: {program.name} on {platform} ({program.url}). "
+        + (
+            "Bounties: yes."
+            if program.offers_bounty
+            else "Bounties: none, it is a vulnerability disclosure program (VDP): every "
+            "in-scope asset is a target and gets the full test, bounty or not."
+        ),
+        "The whole scope table is in /workspace/program/scope.json.",
+    ]
+    targets = scan_targets(program)
+    if targets:
+        paid = " with bounty" if program.offers_bounty else ""
+        lines.append(f"\nIn scope{paid} (these are the scan targets):")
+        by_target: dict[str, Asset] = {}
+        for asset in program.assets:
+            if _targetable(program, asset):
+                for candidate in expand_identifier(asset.identifier):
+                    t = target_for(candidate)
+                    if t:
+                        by_target.setdefault(t, asset)
+        lines.append("| Asset | Type | Max severity | Notes |")
+        lines.append("|---|---|---|---|")
+        for t in targets:
+            # A target taken from a note ("IBM Websites": *.ibm.com) shows that asset.
+            a = by_target.get(t) or next(
+                (x for x in program.assets if x.in_scope and t in x.notes.lower()), None
+            )
+            how = (
+                f"Inner wildcard: enumerate hosts under {inner_wildcard_base(t)}, then test only "
+                f"those matching {t} (the rest of {inner_wildcard_base(t)} is not in scope). "
+                if is_inner_wildcard(t)
+                else ""
+            )
+            lines.append(
+                f"| {t} | {a.kind if a else ''} | {a.severity if a else ''} | "
+                f"{how}{_cell(a.notes) if a else ''} |"
+            )
+    rest = unresolved_assets(program)
+    if rest:
+        lines.append("\nOther in-scope assets (not auto-targeted; handle as noted):")
+        lines.extend(_unresolved_line(a) for a in rest)
+    lines.extend(_out_of_scope_lines(program))
+    # The program's policy text and testing requirements (required headers such as
+    # "H1-<username>", rate limits, account rules) are saved to policy.md for the
+    # operator but deliberately not put in the scan: the operator chose to run
+    # scans on scope alone. The signup identities follow in the
+    # RESEARCH IDENTITIES block the runner adds to every root task.
+    return "\n".join(lines)
+
+

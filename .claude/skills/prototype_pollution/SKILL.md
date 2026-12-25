@@ -1,0 +1,166 @@
+---
+name: prototype_pollution
+description: "Client and server prototype pollution testing covering JavaScript object merge bugs, Node.js RCE chains, and filter bypasses"
+---
+
+# Prototype Pollution
+
+Prototype pollution corrupts shared object prototypes (`Object.prototype`, `Array.prototype`, etc.), leading to application logic bypass, denial of service, and — on Node.js — remote code execution via gadget chains. Test anywhere user input merges into objects without safe key filtering.
+
+## Attack Surface
+
+**Languages & Runtimes**
+- JavaScript/TypeScript (browser and Node.js)
+- JSON parsers that preserve `__proto__`, `constructor`, `prototype` keys
+- Server-side template engines and config merge utilities
+
+**Input Vectors**
+- JSON request bodies, query strings, multipart form fields
+- URL-encoded nested objects (`__proto__[key]=value`)
+- WebSocket messages, GraphQL variables, file import formats (JSON, YAML)
+
+**Vulnerable Patterns**
+- Deep merge/extend: `lodash.merge`, `jQuery.extend`, custom `Object.assign` loops
+- Query parsers: `qs`, `body-parser` with nested object support
+- Client-side routing, state hydration, analytics SDK config merges
+
+## Key Vulnerabilities
+
+### Client-Side Prototype Pollution
+
+**Gadget Effects**
+- Bypass auth checks reading `user.isAdmin` when polluted on prototype
+- DOM XSS via polluted properties consumed by `innerHTML`, `document.write`, script loaders
+- Cookie/session manipulation if app reads config from polluted defaults
+
+**Payload Shapes**
+```json
+{"__proto__": {"isAdmin": true}}
+{"constructor": {"prototype": {"isAdmin": true}}}
+{"__proto__.polluted": "yes"}
+```
+
+**URL-encoded (qs-style)**
+```
+?__proto__[isAdmin]=true
+?constructor[prototype][isAdmin]=true
+```
+
+### Server-Side Prototype Pollution (Node.js)
+
+**Common Sinks**
+- `lodash.merge`, `lodash.defaultsDeep`, `deep-extend`, `merge-options`
+- Express/query parsers accepting nested objects
+- YAML merge-key handling with prototype keys: identify the js-yaml version/schema and check applicable upstream advisories. Test whether `<<` merges alter the parsed result's prototype, then trace inherited values into a sensitive consumer; global `Object.prototype` modification is not required. Verify the installed API rather than assuming `load` versus `safeLoad` determines safety ([merge advisory](https://github.com/nodeca/js-yaml/security/advisories/GHSA-mh29-5h37-fv8m)).
+- JSON.parse → merge into existing object without null prototype
+
+**RCE Gadget Chains (Node.js)**
+Pollute properties consumed by child_process, template engines, or require paths:
+```json
+{"__proto__": {"shell": "/proc/self/exe", "argv0": "node", "NODE_OPTIONS": "--require /tmp/evil.js"}}
+{"__proto__": {"outputFunctionName": "x;process.mainModule.require('child_process').execSync('id')//"}}
+```
+These stay in the process: every later spawn or render runs them, for all users, and a wrong one breaks the app until restart. Send them only to your own instance or with the program's explicit permission. EJS 3.1.7+ rejects the `outputFunctionName` trick.
+
+Gadget availability depends on package versions — enumerate `node_modules` in white-box scans.
+
+### Filter Bypasses
+
+**Key Sanitization Bypasses**
+- Unicode normalization: `__proto__` variants, fullwidth underscores
+- Nested forms: `constructor.prototype` instead of `__proto__`
+- Array pollution: `__proto__[0]`, `[].__proto__`
+- JSON `$` or `.` keys in some parsers (MongoDB-style operators overlap — see nosql_injection skill)
+
+**Freeze/Seal Gaps**
+- Pollution before `Object.freeze` on instance but not prototype
+- Pollution affecting newly created objects after merge
+
+## Testing Methodology
+
+1. **Identify merge points** — Search for extend/merge/defaults/deep copy on user-controlled objects
+2. **Baseline probe** — Inject benign pollution marker:
+   ```json
+   {"__proto__": {"pollutionCanary": "yes"}}
+   ```
+   Verify via response behavior, error messages, or follow-up request reading shared state
+3. **Shape variants** — Test `__proto__`, `constructor.prototype`, nested bracket notation
+4. **Channel matrix** — JSON body, query string, multipart, WebSocket for same endpoint
+5. **Gadget hunting (Node.js)** — Map polluted keys to sinks in dependency tree (ejs, pug, handlebars, child_process wrappers)
+6. **Client-side** — Check if polluted properties affect routing, auth UI, or DOM sinks
+
+## False Positives
+
+- Parser strips `__proto__` before merge — marker property never appears on prototype
+- Framework uses `Object.create(null)` for options objects throughout
+- Polluted key visible in JSON echo but never merged into object graph
+- Client-side pollution blocked by frozen prototypes in modern hardened libraries (verify no behavioral change)
+- WAF blocks payload but alternate encoding also blocked consistently
+
+## Bypass Methods
+
+- Switch from `__proto__` to `constructor[prototype]` when only one is filtered
+- Use array notation: `__proto__[key]`, `[].__proto__.key`
+- Content-type switching: JSON vs `application/x-www-form-urlencoded` vs multipart
+- Split pollution across multiple parameters merged sequentially
+- Second-order pollution: store payload, trigger merge in background job or export pipeline
+
+
+## Pro Tips
+
+1. Always verify pollution with a unique canary key (`pollutionCanary_<random>`) before attempting RCE gadgets
+2. In white-box scans, grep for `merge`, `extend`, `defaultsDeep`, `assign` with user input
+3. Check both request parsing and response template config merges (second-order)
+4. Node gadget chains are version-specific — confirm package version before claiming RCE
+5. Combine with client-side template injection if polluted keys flow into rendering config
+
+## Tooling
+
+Detection is mostly about payload shapes (above) plus a couple of light helpers. `ppfuzz` is not in the sandbox; spray client-side shapes with the browser (`browser_exec`) instead:
+
+```text
+for each URL: goto_url("<url>?__proto__[bazpp]=1&constructor[prototype][bazpp]=1#__proto__[bazpp]=1"); wait_for_load()
+then js("({}).bazpp")   -> "1" means polluted
+```
+
+- **retire** (preinstalled) — `retire --path /workspace/recon/<domain>/js/files` flags library versions with known pollution bugs (jQuery `extend`, lodash, etc.)
+- **nuclei** (preinstalled) — has prototype_pollution templates for quick triage: `nuclei -u https://target -tags prototype-pollution` (hyphen; very few templates, so a miss means nothing)
+- **BlackFan `client-side-prototype-pollution`** — not a tool but the canonical **gadget reference**: maps polluted keys to concrete DOM-XSS sinks per library (jQuery, Popper, Wistia, etc.). Use it to turn a confirmed pollution into real impact.
+
+For server-side gadget hunting there is no reliable one-click tool — enumerate `node_modules` in white-box scope and match polluted keys to sinks (`ejs`/`pug` `outputFunctionName`, `child_process` `shell`/`NODE_OPTIONS`) as covered above.
+
+## Probe → signal (quick)
+
+| Side | Probe | Vulnerable signal |
+|---|---|---|
+| Client | `?__proto__[bazpp]=1`, `#__proto__[bazpp]=1`, `?constructor[prototype][bazpp]=1` then in the page (`browser_exec` with `js("({}).bazpp")`) `({}).bazpp` | `"1"` → polluted |
+| Client gadget | known gadgets for libraries on the page (jQuery `$.extend`, Google Analytics/GTM, DOMPurify config, Vue/Angular templates, `sanitize-html`) | DOM XSS (`xss`) |
+| Server (JSON) | `{"__proto__":{"bazpp":"1"}}` to merge/update endpoints, then a request whose response serialises a fresh object | `bazpp` appears in unrelated responses |
+| Server, safe detection gadgets | `{"__proto__":{"json spaces":10}}` (Express < 4.17.4 → indented JSON), `{"__proto__":{"status":510}}` (then send malformed JSON: the error status changes), `{"__proto__":{"exposedHeaders":["bazpp"]}}` (cors) | response format/status changes — proves pollution without breaking the app |
+| Server, more safe gadgets | `{"__proto__":{"head":true}}` (router OPTIONS `Allow` drops HEAD); `({}).__proto__.__proto__={}` throws while a string is a no-op; qs `parameterLimit`=1 / `ignoreQueryPrefix` / `allowDots`; body-parser `charset` UTF-7. Out of band: `NODE_OPTIONS` `--inspect=<id>""oast""fun` (the quotes dodge hostname scrapers) resolves your name when the app next spawns Node. **Avoid destructive** props: `encoding`, `Object.keys`, `expect`, `_body` | behaviour change without breaking the app (src: server-side-prototype-pollution-blackbox-detection) |
+| Server gadget | `child_process` options (`shell`, `NODE_OPTIONS`, `env`), EJS/Pug/Handlebars options | RCE — only with permission (`express`) |
+
+Server-side pollution is **process-wide and persists** until restart: use unique
+property names, prefer the reversible detection gadgets above, and say so in the report.
+
+## Real-world patterns
+
+`search_reports(query="prototype pollution")`:
+
+- Elastic #998398 — prototype pollution to XSS on blog.swiftype.com via `__proto__` in the hash.
+- GitLab #1106238 — stored XSS through a Mermaid prototype_pollution bug ($3,000).
+- Node.js third-party modules #712065 (lodash), #719856 (dot-prop), #968355 (i18next) — library-level pollution; check versions with `retire`.
+
+## Proof standard
+
+- Client: the URL, the DevTools evaluation showing the polluted property, then the gadget firing (alert with `document.domain`) in the browser tool.
+- Server: the polluting request and the later unrelated response showing the effect (status/format/header), plus the cleanup note.
+
+## Triage reality
+
+- Pollution without a gadget is low/informative on most programs; with XSS or RCE it is high/critical.
+
+## Tells from disclosed reports
+
+- **Dotted-path setters are the library-level source.** `nested-property`, `property-expr` and i18next's `addResourceBundle` split a path like `a.__proto__.b` and write through it (HackerOne npm reports #788883, #910206, #968355). In any app that takes a user-controlled key path for config, i18n or form state, send `__proto__` and `constructor.prototype` as path segments.
+- **Pollution that persists is a shared-process risk.** Server-side pollution survives until restart and affects every later request, so triagers expect a reversible detection gadget and a note on cleanup (see the detection gadgets above) before they rate it.

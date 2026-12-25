@@ -1,0 +1,18 @@
+[project]
+name = "baz-claude"
+version = "1.0.0"
+description = "Baz's skills, sandbox and tools for Claude Code"
+requires-python = ">=3.12"
+dependencies = ["requests>=2.32", "httpx>=0.28", "websockets>=15", "pillow>=11"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.12"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 140
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,225 @@
+---
+name: version_1day
+description: "1-day engine: pin versions, match CVEs (cve_lookup, KEV, EPSS), find and vet public exploits (nuclei, Exploit-DB, GitHub), adapt a minimal PoC, or build one from the patch when none exists."
+---
+
+# 1-days: known bugs on this target, proven
+
+A 1-day pays when the target runs a vulnerable version **and** the bug is
+reachable **and** you prove it. Most of the money is in the window between a
+CVE's disclosure and the target patching, and in CVEs without a ready scanner
+template, where other hunters stop. You are a long-running agent: work the
+queue, then keep watching for new CVEs in this target's stack until the scan
+ends.
+
+Rules: in-scope hosts only; proof payloads only (no reverse shells, no
+persistence, no data modification, no denial of service); the proof request is
+sent with `curl` or Python, which go through the proxy and are captured
+(`nuclei` runs direct, so reproduce its hit that way); nothing from the internet
+runs before it is vetted (section 4).
+
+## 1. Fingerprint and pin the version
+
+Inputs: `live/httpx.jsonl` (tech, server), Shodan (`shodan/`), `tech_detect`
+on captured responses, JavaScript and asset paths, error pages. Then pin the
+exact version, most reliable first:
+
+| Source | Reliability | How |
+|---|---|---|
+| live asset version string | high | fetch the asset, read its header comment or last line |
+| changelog / release notes on the origin | high | `/CHANGELOG.md`, `/CHANGELOG.txt`, `/RELEASE_NOTES`, `changelog.html` |
+| lockfiles and manifests | high | `/composer.lock`, `/package-lock.json`, `/yarn.lock`, `/Gemfile.lock`, `/WEB-INF/lib/*.jar` names |
+| self-disclosing endpoints | high | WordPress `/feed/` generator and `/readme.html`, `/server-status`, `/actuator/info`, `/api/version`, `/version.json` |
+| static file hashes | high | hash a versioned file (`/favicon.ico`, a known JS) and compare with the product's releases |
+| feature presence | medium | probe an endpoint or behaviour added or removed in a known release |
+| `?ver=` / cache-busters | low | re-fetch the asset and compare |
+| banners | low | distributions backport fixes without changing the banner |
+
+Record `version_source` per component; `cve_lookup` and the report use it.
+
+## 2. Match CVEs
+
+`cve_lookup(components=[...])` with the products and versions `tech_detect` found returns the matches ordered KEV, ready nuclei
+template, public PoC and PoC count, EPSS, CVSS, each with `poc_urls`. For
+deeper or custom queries, in the sandbox:
+
+```bash
+P=/workspace/pocs; mkdir -p $P
+cves()  { vulnx search --json --silent -n ${2:-50} "affected_products.product:$1" 2>/dev/null | jq -r '.results[]? | [.cve_id, .severity, (.epss_score//0), (.is_kev//false), (.poc_count//0), (.is_template//false)] | @tsv'; }
+fresh() { vulnx search --json --silent -n 50 "affected_products.product:$1 && age_in_days:<${2:-30}" 2>/dev/null | jq -r '.results[]? | [.cve_id, .severity, (.poc_count//0), (.is_template//false), (.description|.[0:90])] | @tsv'; }
+kev()   { curl -s -m 30 https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json | jq -r --arg p "$1" '.vulnerabilities[] | select((.product+" "+.vendorProject)|ascii_downcase|contains($p)) | "\(.cveID) \(.dateAdded) \(.vulnerabilityName)"'; }
+```
+
+vulnx product names are CPE-style (`http_server` for Apache httpd,
+`confluence_data_center`, `gitlab`, `jenkins`); when a name returns nothing, try
+`vulnx search --json -n 5 "<word>"` and read `affected_products`. Other query
+fields: `is_kev:true`, `is_poc:true`, `is_template:true`, `severity:critical`,
+`vendor:atlassian`, `age_in_days:<30`, `epss_score:>0.5`.
+
+**Range and preconditions**, per CVE, from the advisory (not the aggregator):
+
+- [ ] the pinned version is inside the affected range (mind `<` versus `<=`, and backported branch fixes)
+- [ ] the vulnerable component is actually deployed (module, plugin, feature enabled)
+- [ ] the required configuration and endpoint are exposed on this host
+- [ ] the auth the exploit needs is auth we have (test accounts) or none
+- [ ] no precondition we cannot meet (local access, a debug port, a victim action)
+
+## 3. Find every public exploit
+
+```bash
+poc_sources() {
+  c=$(echo "$1" | tr a-z A-Z); y=$(echo "$c" | cut -d- -f2)
+  echo "== nuclei";   grep -rl --include='*.yaml' "id: $c\$" ~/.local/nuclei-templates 2>/dev/null | head -3
+  echo "== vulnx";    vulnx id "$c" --json --silent 2>/dev/null | jq -r '"kev=\(.is_kev) template=\(.is_template) pocs=\(.poc_count) epss=\(.epss_score)", (.pocs[]?.url)' | head -15
+  echo "== exploit-db"; grep -i ",\"\?[^,]*$c" /opt/exploitdb/files_exploits.csv | awk -F, '{print "https://gitlab.com/exploit-database/exploitdb/-/raw/main/"$2"  "$3}' | head -8
+  echo "== github (nomi-sec, by stars)"; curl -s -m 20 "https://raw.githubusercontent.com/nomi-sec/PoC-in-GitHub/master/$y/$c.json" | jq -r 'sort_by(-.stargazers_count)[:10][] | "\(.stargazers_count)★  \(.html_url)  created \(.created_at[:10])  \(.description // "" | .[0:70])"' 2>/dev/null
+  echo "== trickest"; curl -s -m 20 "https://raw.githubusercontent.com/trickest/cve/main/$y/$c.md" | grep -oE 'https?://[^ )>]+' | grep -vE 'nvd.nist|cve.mitre' | sort -u | head -15
+}
+poc_fetch() {  # poc_fetch CVE URL  -> prints the local path
+  c=$1; u=$2; d=$P/$c; mkdir -p $d
+  case "$u" in
+    *github.com/*) n=$(echo "$u" | sed -E 's#https://github.com/([^/]+)/([^/#?]+).*#\1__\2#'); GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 --no-recurse-submodules "$u" "$d/$n" && echo "$d/$n" ;;
+    *) f=$d/$(basename "${u%%\?*}"); curl -sfL -m 60 -o "$f" "$u" && echo "$f" ;;
+  esac
+}
+```
+
+Also: Metasploit modules (a `rapid7/metasploit-framework` link in the vulnx
+list: read the module for the exact request, do not run Metasploit),
+`WebSearch` for `"<CVE>" poc`, `"<CVE>" analysis`, `"<CVE>" writeup`, and the
+research teams that publish full technical breakdowns of edge and enterprise
+CVEs (watchTowr Labs, Horizon3.ai, Rapid7 AttackerKB, ProjectDiscovery,
+Assetnote/Searchlight, Sonar, Censys, GreyNoise); `search_reports`
+for how hunters reported the same CVE.
+
+**Which source to trust, in order:**
+
+1. **nuclei template** (reviewed, deterministic, non-destructive by design):
+   `nuclei -id CVE-XXXX-YYYY -u https://host -rl 5 -jsonl -o $P/CVE/nuclei.jsonl`.
+   Run `nuclei -ut` once per scan first so templates are current.
+2. **Vendor advisory or research-team write-up** with the exact request.
+3. **Exploit-DB** entries (curated; `verified=1` in the CSV is better).
+4. **Metasploit module** source, read for the request.
+5. **GitHub PoCs**: prefer repositories from known researchers, with stars and
+   history, created after a credible write-up. Distrust repositories created
+   within hours of disclosure by new accounts, ones that ship binaries or
+   "installers", and ones whose README asks you to run a setup script.
+
+## 4. Vet before anything runs
+
+About one in ten GitHub PoC repositories for CVEs is malware aimed at the
+people who run them. Every fetched PoC goes through `poc-vet` and a full read:
+
+```bash
+d=$(poc_fetch CVE-XXXX-YYYY https://github.com/owner/repo); poc-vet "$d" --target target.com
+```
+
+| Verdict | Means | Then |
+|---|---|---|
+| `REJECT` | binaries, decode-and-exec, code hidden off-screen, persistence, credential theft, exfiltration, destructive commands | never execute any file from it. You may still read its text files to learn the request, then write your own PoC |
+| `REVIEW` | spawns processes, installs packages, contacts other hosts, long encoded blobs, install hooks | read every flagged line and understand it before deciding |
+| `CLEAN` | nothing suspicious found | read the code anyway |
+
+Never run compiled files from a PoC; never `pip install -r` or `npm install`
+from a PoC repository (install known packages by name only); never run a
+PoC's setup or installer script. Run PoCs only in the sandbox, with `timeout`,
+pointed at one in-scope host.
+
+## 5. Adapt into a minimal proof
+
+The best PoC is your own: extract the one or two requests that trigger the bug
+and send them with `curl` or a short Python script (`poc_engineering`). Then:
+
+- **Proof payloads only.** Command execution: `id`, `hostname`, or an
+  out-of-band callback (`interactsh-client`, a DNS lookup of a unique
+  subdomain). File read: `/etc/hostname`, `/etc/passwd`, `win.ini`, or the
+  application's own config path, then stop. Auth bypass: read one record you
+  should not see. SSRF: the callback, or the cloud metadata service's identity
+  endpoint only. Deserialization: a sleep or DNS gadget, not a shell.
+- Remove reverse shells, web-shell uploads, persistence, mass-scan loops,
+  brute force and anything that writes or deletes.
+- Keep a **control**: the same request without the payload, or against a
+  patched path, to show the difference.
+- Where you can, **version-gate**: show the request fails on a patched
+  instance (a local container of the fixed version) and succeeds on the target.
+
+Reproduce locally first when the exploit is delicate: run the vulnerable
+version in the sandbox (`docker` is not available inside; use the product's
+package: `pip install pkg==x.y.z`, `npm i pkg@x.y.z`, a release tarball, a JAR)
+and confirm the PoC before sending it to the target.
+
+## 6. Prove and file
+
+File with `file_finding`, with evidence steps (control and
+attack), plus the 1-day fields reviewers check first:
+
+```
+component / version / version_source
+cve / affected_range / preconditions_met
+poc: source (template id, Exploit-DB id, repository URL) and what you changed
+proof: the response or callback that proves it
+```
+
+A nuclei hit is a lead, not a proof: open the matched response and show the
+impact yourself. "Vulnerable version present" with no reachability proof is
+not a finding.
+
+## 7. No public PoC: build it from the patch
+
+The 1-days without a template are the ones nobody else reports.
+
+1. Find the fix: the advisory's references (GHSA, vendor bulletin, commit), the
+   project's tags (`git clone` it, `git log --oneline vX..vY -- <path>`), release
+   notes marked "security".
+2. Read the diff: a new check names the sink and the bad input (new path
+   normalisation → traversal; new escape → injection; new auth decorator →
+   missing auth on that route; new size check → overflow or DoS).
+3. Write the request that reaches the old code with the bad input; prove it on
+   a local copy of the vulnerable version; then on the target.
+4. Ask whether the fix is complete: other routes to the same sink, encodings
+   the new check misses, the sibling function left unpatched. An incomplete fix
+   is a new CVE (skill `zero_day_hunting`).
+
+## 8. Keep watching (the 1-day race)
+
+Every hour or so, and whenever recon finds a new product or version:
+
+```bash
+nuclei -ut -silent; cat /workspace/recon/*/live/live.txt > $P/hosts.txt; nuclei -l $P/hosts.txt -nt -rl 5 -jsonl -o $P/new-templates.jsonl   # only templates added in the latest release
+for p in $(cat $P/products.txt); do fresh "$p" 14; done                                                     # CVEs from the last 2 weeks
+kev "<product>" | head                                                                                        # newly known-exploited
+```
+
+Keep `$P/products.txt` (the stack recon found) and `$P/checked.txt` (CVE and
+host already checked) so nothing is checked twice. A new CVE with a public PoC
+in a product this target runs goes to the front of the queue.
+
+**Program rules for 1-days.** Read `/workspace/program/policy.md` (present on program runs): many programs do not accept
+CVEs published in the last 14-30 days, or treat them as duplicates of their own
+patching. Check the vulnx `h1` data (`vulnx id <cve> --json --silent | jq .h1.reports`, the disclosed HackerOne reports for it) for how
+often it was reported. File anyway when it is in scope, with the patch window
+stated.
+
+## High-value product families
+
+| Family | Repeatedly exploited |
+|---|---|
+| Edge, VPN, gateways | Ivanti Connect Secure/EPMM, Fortinet FortiOS/FortiWeb/FortiManager, Citrix NetScaler, Palo Alto PAN-OS, Cisco ASA/IOS XE, SonicWall, Check Point, F5 BIG-IP |
+| File transfer | MOVEit, GoAnywhere, Cleo, CrushFTP, Wing FTP |
+| Collaboration | Confluence, Jira, Exchange, SharePoint, Zimbra, Roundcube |
+| DevOps | GitLab, Jenkins, TeamCity, Artifactory, SonarQube, Grafana, Bamboo |
+| CMS, commerce | WordPress plugins, Drupal, Magento, Craft CMS, Joomla, Sitecore, Adobe Experience Manager |
+| Java middleware | Struts, Solr, OFBiz, ActiveMQ, Tomcat, WebLogic, Spring Cloud |
+| Monitoring, ITSM | Zabbix, ServiceNow, ManageEngine, SolarWinds, Kibana |
+| Frameworks | Spring, Laravel/Ignition, Next.js, Rails, PHP-CGI, Apache httpd, nginx-ui |
+
+Appliance CVEs are often one request: prove them with the vendor's detection
+artifact or a version-gated, non-destructive check, never a shell.
+
+## Anti-patterns
+
+- reporting from `?ver=` or a banner without pinning the version
+- reporting a nuclei hit without opening the response
+- running a PoC (or its installer) before `poc-vet` and a full read
+- sending the PoC's reverse shell, web shell or wiper "just to prove it"
+- a CVE whose precondition (debug port, local access) the target does not expose

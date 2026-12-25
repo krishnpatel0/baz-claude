@@ -1,0 +1,11 @@
+# account_abstraction_wallets: tells from real findings
+
+Reference material for the `account_abstraction_wallets` skill, moved out of SKILL.md unchanged.
+
+## Tells from real findings (continued)
+- Paymaster post-execution token charging: if `postOp` reverts (e.g. allowance revoked after simulation) the EntryPoint does not retry and still pays the bundler from the paymaster deposit; unused-gas penalty (10%) is not in prefund math — named examples SEND `TokenPaymaster` and Pimlico `SingletonPaymasterV7`, mitigated off-chain rather than eliminated (OtterSec, "ERC-4337 paymasters", 2025-12).
+- Six recurring smart-account mistakes: unprotected execute, signature not covering gas fields, state writes in `validateUserOp` overwritten within a bundle, ERC-1271 replay across accounts/chains, paymaster `postOp` revert drain, and un-gated `initialize` on 7702 accounts (Trail of Bits, "Six mistakes in ERC-4337 smart accounts", 2026-03; generic patterns, no specific audit named).
+- Biconomy Nexus factory: `createAccount(initData, salt)` derives the CREATE2 salt from user-supplied data; "attacker copies the salt/initData and front-runs `createAccount`" reports (#171, #156, #29) were invalidated ("Incorrect statement", tag finding-createAccount-frontrun-salt) because users choose a unique salt and initData per Biconomy's docs; do not submit this without a distinct impact (Codehawks 2024-07 Biconomy, confirmed on finding pages; the earlier note that a pre-deployed-contract variant was validated is unconfirmed and removed).
+- Safe module return value: `execTransactionFromModule` returns a success bool that integrators ignored, filed as low (Cantina Optimism "Safers Safes" report).
+- EIP-7702: front-running an unprotected `initialize()` to become the trusted entrypoint/owner, and chainId-0 authorizations replayable on every chain; empirical phishing study counts most observed delegations pointing to malicious contracts (practitioner write-up rya-sge 2026-02; arXiv 2512.12174; IACR ePrint 2026/2060 — preprints, treat as analysis not audit findings).
+- ERC-1271 replay was publicised by curiousapple's post-mortem (referenced by Trail of Bits above) — verify EIP-712 domain binding before trusting any wallet signature.

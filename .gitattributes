@@ -1,0 +1,4 @@
+* text=auto eol=lf
+# Run by cmd.exe.
+*.cmd text eol=crlf
+*.png binary

@@ -1,0 +1,267 @@
+---
+name: insecure_file_uploads
+description: "File upload security testing covering extension bypass, content-type manipulation, and path traversal"
+---
+
+# Insecure File Uploads
+
+Upload surfaces are high risk: server-side execution (RCE), stored XSS, malware distribution, storage takeover, and DoS. Modern stacks mix direct-to-cloud uploads, background processors, and CDNs—authorization and validation must hold across every step.
+
+## Attack Surface
+
+- Web/mobile/API uploads, direct-to-cloud (S3/GCS/Azure) presigned flows, resumable/multipart protocols (tus, S3 MPU)
+- Image/document/media pipelines (ImageMagick/GraphicsMagick, Ghostscript, ExifTool, PDF engines, office converters)
+- Admin/bulk importers, archive uploads (zip/tar), report/template uploads, rich text with attachments
+- Serving paths: app directly, object storage, CDN, email attachments, previews/thumbnails
+
+## Reconnaissance
+
+### Surface Map
+
+- Endpoints/fields: upload, file, avatar, image, attachment, import, media, document, template
+- Direct-to-cloud params: key, bucket, acl, Content-Type, Content-Disposition, x-amz-meta-*, cache-control
+- Resumable APIs: create/init → upload/chunk → complete/finalize; check if metadata/headers can be altered late
+- Background processors: thumbnails, PDF→image, virus scan queues; identify timing and status transitions
+
+### Capability Probes
+
+- Small probe files of each claimed type; diff resulting Content-Type, Content-Disposition, and X-Content-Type-Options on download
+- Magic bytes vs extension: JPEG/GIF/PNG headers; mismatches reveal reliance on extension or MIME sniffing
+- SVG/HTML probe: do they render inline (text/html or image/svg+xml) or download (attachment)?
+- Archive probe: simple zip with nested path traversal entries and symlinks to detect extraction rules
+
+## Detection Channels
+
+### Server Execution
+
+- Web shell execution (language dependent), config/handler uploads (.htaccess, .user.ini, web.config) enabling execution
+- Interpreter-side template/script evaluation during conversion (ImageMagick/Ghostscript/ExifTool)
+
+### Client Execution
+
+- Stored XSS via SVG/HTML/JS if served inline without correct headers; PDF JavaScript; office macros in previewers
+
+### Header and Render
+
+- Missing X-Content-Type-Options: nosniff enabling browser sniff to script
+- Content-Type reflection from upload vs server-set; Content-Disposition: inline vs attachment
+
+### Process Side Effects
+
+- AV/CDR race or absence; background job status allows access before scan completes; password-protected archives bypass scanning
+
+## Core Payloads
+
+### Web Shells and Configs
+
+- PHP: GIF polyglot (starts with GIF89a) followed by `<?php echo 1; ?>`; place where PHP is executed
+- .htaccess to map extensions to code (AddType/AddHandler); .user.ini (auto_prepend/append_file) for PHP-FPM
+- ASP/JSP equivalents where supported; IIS web.config to enable script execution
+
+### Stored XSS
+
+- SVG with onload/onerror handlers served as image/svg+xml or text/html
+- HTML file with script when served as text/html or sniffed due to missing nosniff
+
+### MIME Magic Polyglots
+
+- Double extensions: avatar.jpg.php, report.pdf.html; mixed casing: .pHp, .PhAr
+- Magic-byte spoofing: valid JPEG header then embedded script; verify server uses content inspection, not extensions alone
+- Content-sniff validators (`getimagesizefromstring`, MIME allowlist) that never compare extension to type: a valid image/PHP polyglot stored as `.php` (Magento PolyShell APSB25-94 via REST guest-cart custom option; executes only where PHP runs in `pub/media`). A `.png` containing SVG served with a swapped content-type gives stored XSS (FreeScout GHSA-cvr8-cw5c-5pfw) (src: magento-polyshell-image-extension-mismatch)
+- Detector/consumer differential: make the upload validator and the later parser disagree about type, structure, or validity
+- Probe detector scan windows, recursion/nesting limits, maximum bytes inspected, invalid-syntax recovery, and version-specific magic databases
+
+### Archive Attacks
+
+- Zip Slip: entries with `../../` to escape extraction dir; symlink-in-zip pointing outside target; nested zips
+- Zip bombs are denial of service: do not send them
+
+### Toolchain Exploits
+
+- ImageMagick/GraphicsMagick legacy vectors (policy.xml may mitigate): crafted SVG/PS/EPS invoking external commands or reading files
+- Ghostscript in PDF/PS with file operators (%pipe%)
+- ExifTool metadata parsing bugs; overly large or crafted EXIF/IPTC/XMP fields
+
+### Cloud Storage Vectors
+
+- S3/GCS presigned uploads: attacker controls Content-Type/Disposition; set text/html or image/svg+xml and inline rendering
+- Public-read ACL or permissive bucket policies expose uploads broadly
+- Object key injection via user-controlled path prefixes
+- Signed URL reuse and stale URLs; serving directly from bucket without attachment + nosniff headers
+
+## Advanced Techniques
+
+### Resumable Multipart
+
+- Change metadata between init and complete (e.g., swap Content-Type/Disposition at finalize)
+- Upload benign chunks, then swap last chunk or complete with different source
+
+### Filename and Path
+
+- Unicode homoglyphs, trailing dots/spaces, device names, reserved characters to bypass validators
+- Null-byte truncation on legacy stacks; overlong paths; case-insensitive collisions overwriting existing files
+
+### Processing Races
+
+- Request file immediately after upload but before AV/CDR completes
+- Trigger heavy conversions (large images, deep PDFs) to widen race windows
+
+### Metadata Abuse
+
+- Oversized EXIF/XMP/IPTC blocks to trigger parser flaws
+- Payloads in document properties of Office/PDF rendered by previewers
+
+### Header Manipulation
+
+- Force inline rendering with Content-Type + inline Content-Disposition
+- Cache poisoning via CDN with keys missing Vary on Content-Type/Disposition
+
+## Bypass Techniques
+
+### Validation Gaps
+
+- Client-side only checks; relying on JS/MIME provided by browser
+- Trusting multipart boundary part headers blindly
+- Extension allowlists without server-side content inspection
+- One parser validates metadata or leading bytes while another parser processes the full file
+- Type-detection wrappers assumed identical even when they bundle different library/database versions
+
+### Evasion Tricks
+
+- Double extensions, mixed case, hidden dotfiles, extra dots (file..png), long paths with allowed suffix
+- Multipart name vs filename vs path discrepancies; duplicate parameters and late parameter precedence
+
+## Special Contexts
+
+### Rich Text Editors
+
+- RTEs allow image/attachment uploads and embed links; verify sanitization and serving headers
+
+### Mobile Clients
+
+- Mobile SDKs may send nonstandard MIME or metadata; servers sometimes trust client-side transformations
+
+### Serverless and CDN
+
+- Direct-to-bucket uploads with Lambda/Workers post-processing; verify security decisions are not delegated to frontends
+- CDN caching of uploaded content; ensure correct cache keys and headers
+
+## Testing Methodology
+
+1. **Map the pipeline** - Client → ingress → storage → processors → serving. Note where validation and auth occur
+2. **Identify allowed types** - Size limits, filename rules, storage keys, and who serves the content
+3. **Collect baselines** - Capture resulting URLs and headers for legitimate uploads
+4. **Map validators and consumers** - Identify the detector/library/version when possible and every later parser, converter, renderer, or browser context
+5. **Exercise bypass families** - Extension games, MIME/content-type, magic bytes, parser limits, polyglots, metadata payloads, archive structure
+6. **Validate execution** - Prove the accepted object reaches a more privileged consumer and can execute or render active content
+
+
+## False Positives
+
+- Upload stored but never served back; or always served as attachment with strict nosniff
+- Converters run in locked-down sandboxes with no external IO and no script engines
+- AV/CDR blocks the payload and quarantines; access before scan is impossible by design
+
+
+## Pro Tips
+
+1. Keep PoCs minimal: tiny SVG/HTML for XSS, a single-line PHP/ASP where relevant
+2. Always capture download response headers and final MIME; that decides browser behavior
+3. Prefer transforming risky formats to safe renderings (SVG→PNG) rather than complex sanitization
+4. In presigned flows, constrain all headers and object keys server-side
+5. For archives, extract in a chroot/jail with explicit allowlist; drop symlinks and reject traversal
+6. Test finalize/complete steps in resumable flows; many validations only run on init
+7. Verify background processors with EICAR and tiny polyglots
+8. When you cannot get execution, aim for stored XSS or header-driven script execution
+9. Validate that CDNs honor attachment/nosniff
+10. Document full pipeline behavior per asset type
+11. Reproduce detector/consumer mismatches on the deployed library versions; OS packages and language bindings may ship different limits
+
+## Probe → signal
+
+Upload once with a benign marker file to learn where files land and how they are
+served (path, domain, `Content-Type`, `Content-Disposition`), then escalate.
+
+| Probe | Vulnerable signal |
+|---|---|
+| Server-side execution: `shell.php` (`<?php echo "BAZ-".(6*7);`), `.phtml .php5 .phar`, `.jsp`, `.aspx`, `.ashx`, `.cfm` | fetching it returns `BAZ-42` — code execution (remove it after proof) |
+| Extension/type mismatches: `x.php.jpg`, `x.jpg.php`, `x.php%00.jpg`, `x.PhP`, trailing dot/space, `x.php::$DATA` (IIS) | executable extension stored despite validation |
+| Config upload: `.htaccess` (`AddType application/x-httpd-php .bzz`), `web.config`, only into a folder that is yours alone, mapping a made-up extension so other users' files are untouched; skip if the folder is shared | your `.bzz` file executes |
+| Stored XSS via served files: `.html`, `.svg` (`<svg onload=...>`), `.xml`, `.pdf` with JS, served inline on the **main** origin | script runs in the target's origin |
+| Content sniffing: no `X-Content-Type-Options: nosniff`, polyglot GIF/HTML | browser renders as HTML |
+| Path control: filename `../../x`, `..%2f`, absolute path, overwriting existing files (your second account's `avatar.png`, never a stranger's) | write outside the upload dir / overwrite others' files |
+| Archive extraction: ZIP with `../` entries (zip slip), symlinks | files written/read outside target dir |
+| Parsers: ImageMagick (`.mvg`; PNG text chunk CVE-2022-44268, fixed in 7.1.0-52), ExifTool (DjVu CVE-2021-22204, fixed in 12.24), ffmpeg HLS (`.m3u8` with `file://`), Ghostscript (EPS/PDF), XXE via SVG/DOCX/XLSX | file read / RCE / SSRF from the processor |
+| Storage: direct-to-S3 uploads with client-chosen key/ACL/content-type | overwrite others' objects, public-read, HTML on the bucket domain |
+| Size/count limits | DoS — only with permission |
+
+Payload files: `/usr/share/seclists/Payloads/` (File-Names, Images; open a Zip-Traversal archive before using it). Upload your own one-line marker, not a ready-made web shell.
+
+### Crafting test files (no ImageMagick or ExifTool in the sandbox — plain Python)
+
+```python
+import struct, zlib
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+idat = zlib.compress(b"\x00\xff\x00\x00")
+# ImageMagick CVE-2022-44268: a resize/convert embeds the named file in the output PNG
+leak = chunk(b"tEXt", b"profile\x00/etc/hostname")
+open("/workspace/pocs/im-leak.png", "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + leak + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
+# GIF/PHP polyglot: passes magic-byte checks, executes only where .php is interpreted
+open("/workspace/pocs/poly.php.gif", "wb").write(b"GIF89a;\n<?php echo 'BAZ-'.(6*7); ?>")
+open("/workspace/pocs/x.svg", "w").write('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(document.domain)"/>')
+```
+
+Read the CVE-2022-44268 result back: download the processed image (thumbnail,
+resized avatar), then print every text chunk — a `Raw profile type` chunk whose
+hex decodes to the hostname is the file read:
+
+```python
+import struct, zlib, sys
+b = open(sys.argv[1], "rb").read(); i = 8
+while i < len(b):
+    n, t = struct.unpack(">I4s", b[i:i+8]); d = b[i+8:i+8+n]; i += 12 + n
+    if t == b"zTXt": k, _, z = d.partition(b"\x00"); print(k, zlib.decompress(z[1:])[:300])
+    elif t == b"tEXt": print(d[:300])
+```
+
+Zip slip: `zipfile.ZipFile("/workspace/pocs/slip.zip","w").writestr("../../baz-slip.txt","BAZ")`,
+then look for `baz-slip.txt` where the app would serve it; never target real
+files.
+
+## Real-world patterns
+
+`search_reports(query="upload <type>", bug_class="file_upload")`, also `query="imagemagick"`, `query="svg xss"`:
+
+- GitLab #827052 — arbitrary file read via the UploadsRewriter ($20,000); #1439593 — file read via bulk-import uploads ($29,000).
+- Semrush #403417 — RCE through logo upload.
+- Starbucks #506646 — webshell via file upload.
+- Flickr #487008 — arbitrary file read via the ffmpeg HLS parser.
+- CS Money #1010466 — blind XSS via image upload.
+
+### From the disclosed-report library
+
+Patterns the highest-paid public reports in this class share (query `search_reports` for the full write-ups):
+
+- **Parsers chosen by content.** Metadata strippers and converters (ExifTool, ImageMagick) detect the format from bytes, so a renamed file reaches a dangerous parser (ExifTool DjVu → $20k RCE).
+- **Outdated converters leak memory.** SVG/image converters with uninitialised-memory bugs return fragments of other requests (keys, cookies) in the rendered image.
+- **Allowlist bypass via XML features.** SVG sanitisers that stop enforcing their element allowlist when the file contains entities.
+- **Markup files.** Uploaded or committed documents rendered by markup libraries with unsafe options (see `rce`).
+
+## Proof standard
+
+- Upload request + the follow-up fetch showing execution/rendering, with the marker. Delete the shell and show the 404 afterwards (`post_exploitation`).
+- For XSS: the file URL opened in the browser tool on the target origin, with the alert/marker and `document.domain`, plus the served `Content-Type`/`Content-Disposition`/`nosniff` headers that allowed it.
+- For a bypassed filter, the rejected baseline upload next to the accepted variant.
+
+## Triage reality
+
+- Rejected: HTML/SVG served from a sandbox domain (`*.usercontent.*`) or as attachment, uploads of "dangerous" files that are never executed or rendered, EXIF data not stripped (usually low).
+- Paid: RCE, stored XSS on the main origin, overwriting others' files, file read via parsers.
+
+## Reference files
+
+Longer material moved out of this file word for word. Load one when you need it, e.g. `references/disclosed_report_tells.md`:
+
+- `references/disclosed_report_tells.md` — disclosed-report case write-ups: the full "Tells from disclosed reports" section.
+- `references/proof_files.md` — the full section "Ready-to-build proof files (harmless reads only)".

@@ -1,0 +1,17 @@
+# azure: disclosed report tells
+
+Reference material for the `azure` skill, moved out of SKILL.md unchanged.
+
+## Tells from disclosed reports
+
+- **Multi-tenant app with "login only" Easy Auth lets any tenant in (BingBang).** Targets: `*.azurewebsites.net` redirecting to `login.microsoftonline.com`; sign in with a user from your own free Entra tenant (or a personal Microsoft account). A 200 on the admin UI instead of 403 = missing claim/tenant authorization; ~25% of tested multi-tenant apps were open, including Bing's CMS leading to XSS on bing.com (Wiz, 2023).
+- **Identity by `email` claim = account takeover (nOAuth).** Change your own tenant user's email to the victim's and use "Sign in with Microsoft" (`/common`); apps that link on email, not `oid`+`tid`, log you in as the victim. Check `xms_edov` and treat email as untrusted (Descope, 2023).
+- **SAS URL anatomy.** An account SAS with `sp=rwdlacx`, `srt=sco`, `ss=bfqt`, `se=2051` in a public repo exposed 38 TB; test list with `?restype=container&comp=list&<sas>`; revocation needs key rotation (Wiz, 2023).
+- **`listKeys` is code execution on Function Apps.** Storage keys open the app's content share (`WEBSITE_CONTENTSHARE`) so you overwrite function code, then read the managed identity token from `IDENTITY_ENDPOINT` with `X-IDENTITY-HEADER`. Custom "read-only" roles containing `*/listKeys/action` are the tell (Orca, 2024).
+- **Service Tag allowlists are bypassable by provider features.** Application Insights availability tests (custom method/headers) and 10+ other services call a target from tag-trusted IPs; "only allow AzureCloud/ApplicationInsights" is not authentication (Tenable, 2024).
+- **Token endpoints.** VM IMDS `/metadata/identity/oauth2/token?api-version=2018-02-01&resource=<audience>` needs `Metadata: true`; App Service/Functions use `IDENTITY_ENDPOINT` + `X-IDENTITY-HEADER`. Report the identity's role assignments, not just the token (NetSPI, 2020).
+- **Application Administrator on a service principal reaches Global Admin.** Add a credential to the Exchange Online first-party SP (`Domain.ReadWrite.All`), add and verify a domain, set `internalDomainFederation` with your signing cert and `acceptIfMfaDoneByFederatedIdp`, forge SAML for a synced admin's `onPremisesImmutableId`. Closed for the Exchange SP in Aug 2025 but check other first-party SPs with domain/role/app-role write (Datadog, 2025).
+- **Entra access packages are a governance-plane escalator.** Catalog Owner/Access Package Manager can add a Global Admin role-assignable group from the catalog to a self-request, no-approval package; Lifecycle Workflows and dynamic-group attribute edits give indirect eligibility (Datadog, 2026).
+- **Federated credentials trust external issuers.** Enumerate `az ad app federated-credential list` / `az identity federated-credential list`; subject patterns for GitHub, AKS issuers, and issuer URLs on dangling storage static sites are takeover paths; test `azure/login` from your own pipeline with leaked client/tenant IDs (Datadog rules, 2025).
+- **Actor tokens (CVE-2025-55241).** Unsigned impersonation tokens plus a missing tenant check in Azure AD Graph let a token from any tenant act as any user in another; fixed July 2025. Pattern to retest: legacy APIs accepting `alg:none` wrappers or skipping `tid`/issuer validation (Dirk-jan Mollema, 2025).
+- **Managed multi-tenant PaaS sandboxes are cross-tenant targets.** CosmosEscape: .NET reflection escape in the Gremlin engine reached a platform master key for any Cosmos DB account (Wiz, 2026).
