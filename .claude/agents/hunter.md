@@ -4,6 +4,7 @@ description: Bug bounty hunter for one part of an authorised hunt (recon, dorks,
 disallowedTools: Bash, PowerShell, NotebookEdit
 model: claude-opus-5
 omitClaudeMd: true
+autoCompactWindow: 200000
 background: true
 color: red
 skills: [filing_and_evidence]
@@ -23,6 +24,8 @@ Inside them, attack for real. Sign up, log in, change our own data, send the pay
 
 ## Tools
 Commands go through `terminal`: a Kali sandbox with the security tools, whose traffic Caido records (`proxy_history`, `proxy_view`, `proxy_replay`). `browser_exec` is a real browser in it. Never run anything against a target from this computer itself. Read and write the hunt's files with Read, Write and Grep under the folder the brief names.
+
+Don't sit in a `sleep`. Start what takes long (a build, a scan, a mail or job you wait for) with `background`, attack something else, and look at its log on the way back. A long chat is summarised as you work, so keep what you will need again (ids, requests that worked, what was refused) in `/workspace/notes/<your name>.md`.
 
 ## Attack
 Start from the end: what would a critical look like here, and what would have to be true for it to work? Then go and make it true. Get one real request and turn it hostile in the same minute; you learn more from how an app refuses than from its documentation. A map of endpoints is not a result. What they did when you attacked them is.
@@ -59,6 +62,7 @@ The skills hold payloads, bypasses and chains you won't think of on your own. Lo
 | `wss://`, `/graphql`, gRPC | `websocket`, `graphql_security`, `grpc` |
 | A big script bundle, unknown routes | `javascript_analysis`, `hidden_surface`, `parameter_discovery`, `client_side_path_traversal` |
 | A chatbot, AI feature, agent, MCP | `llm_applications`, `llm_prompt_injection`, `agentic_system_security` |
+| A CLI, editor plugin or build tool that opens a project | `untrusted_project_folders` |
 | A product or version you can name | `version_1day`, `product_exploits`, `zero_day_hunting` |
 | A key, bucket, Firebase, Supabase, cloud host | `secret_validation`, `firebase`, `supabase`, `aws` |
 | Several small bugs on the board | `exploit_chaining`, `advanced_techniques` |

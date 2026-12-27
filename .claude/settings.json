@@ -1,9 +1,43 @@
 {
-  "enabledMcpjsonServers": ["baz"],
+  "enabledMcpjsonServers": [
+    "baz"
+  ],
   "permissions": {
-    "allow": ["mcp__baz", "Skill", "Agent", "WebSearch", "WebFetch", "Read(./**)", "Edit(hunts/**)"]
+    "allow": [
+      "mcp__baz",
+      "Skill",
+      "Agent",
+      "WebSearch",
+      "WebFetch",
+      "Read(./**)",
+      "Edit(hunts/**)"
+    ]
   },
   "env": {
     "SLASH_COMMAND_TOOL_CHAR_BUDGET": "48000"
-  }
+  },
+  "skillOverrides": {
+    "dataviz": "user-invocable-only",
+    "update-config": "user-invocable-only",
+    "keybindings-help": "user-invocable-only",
+    "code-review": "user-invocable-only",
+    "simplify": "user-invocable-only",
+    "ship-local": "user-invocable-only",
+    "steward": "user-invocable-only",
+    "fewer-permission-prompts": "user-invocable-only",
+    "claude-approvals": "user-invocable-only",
+    "loop": "user-invocable-only",
+    "schedule": "user-invocable-only",
+    "eval-builder": "user-invocable-only",
+    "claude-api": "user-invocable-only",
+    "claude-in-chrome": "user-invocable-only",
+    "run": "user-invocable-only",
+    "plugin-authoring": "user-invocable-only",
+    "init": "user-invocable-only",
+    "security-review": "user-invocable-only",
+    "artifact-design": "user-invocable-only",
+    "artifact-diagramming": "user-invocable-only",
+    "artifact-capabilities": "user-invocable-only"
+  },
+  "disableClaudeAiConnectors": true
 }

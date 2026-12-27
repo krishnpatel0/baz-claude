@@ -1,9 +1,11 @@
 @echo off
-rem The Claude Code of this folder only; it does not install or update itself anywhere else.
+rem This folder's own Claude Code; it never updates itself.
 set DISABLE_AUTOUPDATER=1
-rem Use the Claude login, not keys or models left in the environment for another provider.
+set CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000
+rem Use the Claude login, not another provider's keys.
 for %%v in (ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_MODEL) do set "%%v="
 cd /d "%~dp0"
+rem                    
 if /i "%~1"=="resume" goto resume
 "%~dp0bin\claude.exe" %*
 exit /b

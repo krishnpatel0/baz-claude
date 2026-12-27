@@ -5,7 +5,7 @@
 ![License](https://img.shields.io/badge/license-Apache%202.0-3b82f6?style=flat-square) ![Python](https://img.shields.io/badge/python-3.12+-f97316?style=flat-square) ![Sandbox](https://img.shields.io/badge/sandbox-Kali%20%2B%20Docker-0f172a?style=flat-square) ![Skills](https://img.shields.io/badge/skills-185-f59e0b?style=flat-square)
 
 - **No extra AI key.** It runs on your Claude plan.
-- **185 skills** that agents load when they need them, from IDOR and OAuth to smart contracts.
+- **186 skills** that agents load when they need them, from IDOR and OAuth to smart contracts.
 - **A Kali sandbox** in Docker, with a real browser and the Caido proxy, for the testing itself.
 - **Pause and go on.** Close the window and wake the same agents later, with what they know.
 
@@ -138,6 +138,11 @@ Keys and mailboxes go in `~/.baz/cli-config.json`, outside this folder, or in en
 
 **Report library.** `search_reports` and `search_payloads` read a library of disclosed reports in `~/.baz/knowledge`. It is not part of this repo: build it with `uv run baz knowledge build` in [Baz](https://github.com/krishnpatel0/baz). Hunts work without it.
 
+Two things are set for this folder only:
+
+- **Long chats are summarised** at 250,000 tokens for the lead (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` in `claude.cmd`) and 200,000 for a hunter (`autoCompactWindow` in `.claude/agents/hunter.md`). Lower uses fewer tokens, higher remembers more detail.
+- **Skills that have nothing to do with hunting are hidden** from Claude (`skillOverrides` in `.claude/settings.json`), because the list has a size limit and ours were being cut. You can still type them. Put your own personal ones in `.claude/settings.local.json`.
+
 ## The sandbox
 
 | Image | Built from | Holds |
@@ -172,7 +177,7 @@ They speak MCP over stdin/stdout (`baz/server.py`, started through `.mcp.json`).
 | `test_accounts`, `read_mail` | Test accounts kept across hunts, sign-up mails and codes |
 | `file_finding`, `update_finding`, `list_findings` | Reports |
 
-## Skills (185)
+## Skills (186)
 
 Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, how to test it, payloads, and what does not count as a bug. Agents load the ones that fit. To add your own, add a folder.
 
@@ -192,7 +197,7 @@ Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, h
 | **Frameworks and products** (17) | `aspnet`, `django`, `express`, `fastapi`, `laravel`, `nestjs`, `nextjs`, `rails`, `springboot`, `wordpress`, `salesforce`, `firebase`, `supabase`, `data_platforms`, `grafana_prometheus`, `microsoft_onprem`, `product_exploits` |
 | **Cloud, network and supply chain** (15) | `aws`, `azure`, `gcp`, `kubernetes`, `sandbox_escape`, `ci_cd_pipelines`, `npx_confusion`, `dependency_cve_scanning`, `subdomain_takeover`, `subdomain_takeover_verification`, `exposed_services`, `internal_network`, `active_directory`, `linux_privilege_escalation`, `windows_privilege_escalation` |
 | **AI applications** (3) | `llm_applications`, `llm_prompt_injection`, `agentic_system_security` |
-| **Mobile, desktop, devices** (6) | `android_apps`, `browser_extensions`, `desktop_applications`, `electron_desktop_apps`, `iot_firmware`, `reverse_engineering` |
+| **Mobile, desktop, devices** (7) | `android_apps`, `browser_extensions`, `desktop_applications`, `electron_desktop_apps`, `untrusted_project_folders`, `iot_firmware`, `reverse_engineering` |
 | **Source code** (5) | `source_aware_whitebox`, `source_aware_discovery`, `source_aware_sast`, `diff_review`, `opengrep` |
 | **Web3** (23) | `smart_contract_audit`, `solidity_vulnerabilities`, `access_control_initialization`, `account_abstraction_wallets`, `amm_dex_math`, `cosmwasm_cosmos`, `cross_chain_bridges`, `defi_exploits`, `governance_attacks`, `l2_rollups`, `lending_liquidation`, `mev_frontrunning_dos`, `move_contracts`, `oracle_manipulation`, `reentrancy`, `signature_replay`, `solana_programs`, `staking_restaking`, `token_integration`, `upgradeable_proxies`, `vault_share_accounting`, `web3_offchain`, `zk_circuits` |
 | **Tool guides** (11) | `sandbox_toolbox`, `ffuf`, `httpx`, `hurl`, `katana`, `naabu`, `nmap`, `nuclei`, `python`, `sqlmap`, `subfinder` |

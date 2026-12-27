@@ -33,6 +33,7 @@ should not have been able to produce.
 | Change one parameter not obviously covered by a signature (path, method, body, duplicate param, parameter order) | request still accepted → the signature does not bind it |
 | For `h(secret‖msg)` style signatures (MD5/SHA-1/SHA-256, not HMAC): length extension appending `&url=...` | extended message + forged hash accepted. No extension tool in the sandbox: write it in Python (pure-Python hash seeded with the known digest as its state, message length = guessed secret length + data + padding; loop secret lengths 8–64) |
 | Flip bytes in the last block of an encrypted parameter | distinct errors for padding vs. content (padding oracle) |
+| CBC without a MAC: XOR a byte of the block **before** the one you want to change (the IV for the first block) with `known ^ wanted` | your value appears at that offset, and the block you touched turns to garbage; through the IV nothing is garbled (`role=user` → `role=root`). Use a token of your own |
 | Swap or repeat 16-byte blocks of an encrypted token | structured change in the decrypted result (ECB) |
 | Replay a signed request or signature on different content | accepted: no nonce/timestamp binding |
 | Two tokens issued close together | shared prefixes, timestamps, counters |

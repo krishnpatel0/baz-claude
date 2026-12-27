@@ -126,6 +126,7 @@ Windows: workspace `git.exe`/`where.exe`/`docker.exe` is resolved before PATH
 (CVE-2026-35603, Claude Code <2.1.75). LLM-controlled tool params
 (`working_directory` of `run_terminal_cmd`, DuneSlide CVE-2026-50548, Cursor <3.0).
 Preview proxies forwarding victim cookies into tenant sandboxes (Writer WriteOut).
+The same files arriving in a cloned repo are `untrusted_project_folders`.
 Proof: canary file/command executed outside the sandbox. Check program rules:
 some vendors call these "prompt injection, out of scope".
 

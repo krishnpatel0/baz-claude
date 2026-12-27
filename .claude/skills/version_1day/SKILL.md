@@ -73,7 +73,8 @@ poc_sources() {
   echo "== vulnx";    vulnx id "$c" --json --silent 2>/dev/null | jq -r '"kev=\(.is_kev) template=\(.is_template) pocs=\(.poc_count) epss=\(.epss_score)", (.pocs[]?.url)' | head -15
   echo "== exploit-db"; grep -i ",\"\?[^,]*$c" /opt/exploitdb/files_exploits.csv | awk -F, '{print "https://gitlab.com/exploit-database/exploitdb/-/raw/main/"$2"  "$3}' | head -8
   echo "== github (nomi-sec, by stars)"; curl -s -m 20 "https://raw.githubusercontent.com/nomi-sec/PoC-in-GitHub/master/$y/$c.json" | jq -r 'sort_by(-.stargazers_count)[:10][] | "\(.stargazers_count)★  \(.html_url)  created \(.created_at[:10])  \(.description // "" | .[0:70])"' 2>/dev/null
-  echo "== trickest"; curl -s -m 20 "https://raw.githubusercontent.com/trickest/cve/main/$y/$c.md" | grep -oE 'https?://[^ )>]+' | grep -vE 'nvd.nist|cve.mitre' | sort -u | head -15
+  echo "== trickest (write-ups, then repos named after the CVE)"; t=$(curl -s -m 20 "https://raw.githubusercontent.com/trickest/cve/main/$y/$c.md" | grep -oE '^#### Github|https?://[^ )>]+' | grep -vE 'nvd.nist|cve.mitre|shields.io')
+  echo "$t" | sed '/^#### Github/,$d' | head -12; echo "$t" | sed '1,/^#### Github/d' | grep -iE "$y[-_]?${c##*-}([^0-9]|\$)" | head -12
 }
 poc_fetch() {  # poc_fetch CVE URL  -> prints the local path
   c=$1; u=$2; d=$P/$c; mkdir -p $d

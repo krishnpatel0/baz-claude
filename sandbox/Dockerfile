@@ -4,6 +4,10 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends x11vnc novnc websockify && rm -rf /var/lib/apt/lists/*
 # Pinned: browser_exec's description lists this version's helpers.
 RUN uv venv -q /opt/browser && uv pip install -q --python /opt/browser/bin/python browser-harness==0.1.16
+# GitHub Actions scanner, pinned by hash; agents run it offline.
+RUN echo 'zizmor==1.33.1 --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151' > /tmp/z.txt \
+ && uv venv -q /opt/zizmor && uv pip install -q --python /opt/zizmor/bin/python --require-hashes -r /tmp/z.txt \
+ && ln -s /opt/zizmor/bin/zizmor /usr/local/bin/zizmor && rm /tmp/z.txt
 # Nothing may pop up over the page in a picture: no "Save password?", leak warning or autofill.
 RUN mkdir -p /etc/chromium/policies/managed && echo '{"PasswordManagerEnabled": false, "PasswordLeakDetectionEnabled": false, "AutofillAddressEnabled": false, "AutofillCreditCardEnabled": false}' > /etc/chromium/policies/managed/baz.json
 COPY hunt-browser /usr/local/bin/hunt-browser

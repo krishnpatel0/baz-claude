@@ -32,6 +32,13 @@ def test_board_is_a_shared_queue(folder):
     assert board.open_count() == 0 and "Runs Rails" in board.board("list", kind="fact")
 
 
+def test_board_names_skills_that_fit(folder):
+    said = board.board("add", items=[{"title": "SAML SSO: own IdP asserts another user's email"}, {"kind": "fact", "title": "SAML SSO"}])
+    assert said.count("may help") == 1 and "saml" in said and "search_reports" in said
+    assert "saml" in board.board("claim", id=1, owner="ann")
+    assert board.suggest("hello there") == ""
+
+
 def test_out_of_scope_hosts_are_not_contacted(folder):
     (folder / "program").mkdir()
     (folder / "program" / "scope.json").write_text(

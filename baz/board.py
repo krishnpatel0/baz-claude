@@ -9,12 +9,52 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
+from collections import Counter
+from functools import lru_cache
+from math import log
+from pathlib import Path
 from typing import Any
 
 from . import common
 
 KINDS = ("lead", "surface", "primitive", "fact")
 _FIELDS = ("id", "kind", "status", "target", "title", "detail", "owner", "outcome")
+
+
+_CLAUDE = Path(__file__).parents[1] / ".claude"
+_COMMON = {"org", "account", "agent", "user", "path", "test", "server", "open", "from", "with", "and", "the", "for"}
+
+
+def _words(text: str) -> set[str]:
+    found = re.findall(r"[a-z0-9]{3,}", text.lower().replace("_", " "))
+    return {w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w for w in found} - _COMMON
+
+
+@lru_cache(maxsize=1)
+def _guides() -> tuple[dict[str, tuple[set[str], set[str]]], list[tuple[set[str], list[str]]], Counter[str]]:
+    """Each skill's words (name, description), the hunter's "you see | load" table, and how common a word is."""
+    skills = {}
+    for path in _CLAUDE.glob("skills/*/SKILL.md"):
+        about = re.search(r"^description: (.+)$", path.read_text(encoding="utf-8"), re.MULTILINE)
+        skills[path.parent.name] = _words(path.parent.name), _words(about[1] if about else "")
+    rows = re.findall(r"^\| (.+?) \| (`.+`.*) \|$", (_CLAUDE / "agents/hunter.md").read_text(encoding="utf-8"), re.MULTILINE)
+    return (skills, [(_words(sign), re.findall(r"`(\w+)`", names)) for sign, names in rows],
+            Counter(w for name, about in skills.values() for w in name | about))
+
+
+def suggest(title: str, detail: str = "") -> str:
+    """Agents pick skills when they start and forget them later, so a lead names the ones that fit it."""
+    skills, table, seen = _guides()
+    head, body = _words(title), _words(detail[:600])
+    score: Counter[str] = Counter()
+    for name, (called, about) in skills.items():
+        score[name] = sum(log(len(skills) / seen[w]) * (3 if w in called else 1) * (1 if w in head else 0.35)
+                          for w in (head | body) & (called | about))
+    for sign, names in table:
+        for name in names:
+            score[name] += sum(3 if w in head else 1 for w in sign & (head | body))
+    fits = [name for name, value in score.most_common(2) if value >= 14]
+    return f"\n    may help: skill {', '.join(fits)}; search_reports for how others broke this" if fits else ""
 
 
 def _db() -> sqlite3.Connection:
@@ -81,7 +121,8 @@ def board(action: str, items: list[dict[str, Any]] | None = None, id: int | None
                     "INSERT INTO items (kind,status,target,title,detail,owner,outcome,key,updated)"
                     " VALUES (?,?,?,?,?,'','',?,?)",
                     (kind_, status_, target, title, str(item.get("detail") or ""), key, time.time()))
-                said.append(f"added #{new.lastrowid} {title}")
+                said.append(f"added #{new.lastrowid} {title}"
+                            + (suggest(title, str(item.get("detail") or "")) if kind_ in ("lead", "surface") else ""))
             return "\n".join(said)
         if action == "list":
             where, args = ["1=1"], []
@@ -117,7 +158,8 @@ def board(action: str, items: list[dict[str, Any]] | None = None, id: int | None
             db.execute("UPDATE items SET status='closed', outcome=?, updated=? WHERE id=?", (outcome, time.time(), id))
         else:
             return "action is one of add, list, show, claim, update, close."
-        return _line(db.execute("SELECT * FROM items WHERE id=?", (id,)).fetchone(), full=True)
+        line = _line(db.execute("SELECT * FROM items WHERE id=?", (id,)).fetchone(), full=True)
+        return line + (suggest(row["title"], row["detail"] or "") if action == "claim" else "")
 
 
 def register() -> None:

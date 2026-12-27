@@ -27,7 +27,7 @@ def register() -> None:
     common.tool(
         "terminal",
         "Run a bash command in the hunt's Kali sandbox, which has the security tools and records its web traffic in Caido. "
-        "All agents share it. Each call is a new shell in /workspace. Put anything longer than a few minutes in the background.",
+        "All agents share it. Each call is a new shell in /workspace. Anything that runs or waits longer than a minute goes in the background, so you can hunt on meanwhile.",
         {"command": {"type": "string"},
          "timeout_s": {"type": "integer", "description": "Default 300, at most 1800."},
          "background": {"type": "boolean", "description": "Return at once; the output goes to a log file."}},

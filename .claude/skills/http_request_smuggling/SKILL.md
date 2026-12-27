@@ -198,6 +198,15 @@ Transfer-Encoding: chunked<CRLF>Transfer-Encoding: x  # TE twice — inject actu
 7. **Capture (own traffic only)** — poison with a partial POST to a reflective endpoint, then immediately send your *second account's* request on the same path so it fills the buffer; never leave a capture prefix waiting for real users
 8. **Test H2.CL/H2.TE** — repeat the same probes over HTTP/2 connections if the target supports HTTP/2
 
+### Three or more servers
+
+CDN → load balancer or ingress → app is common, and each neighbouring pair can disagree on its own. A clean result from the CDN says nothing about the pair behind it.
+
+- **Count them.** Compare `Server`, `Via` and `X-*` headers and the error page for a bad path, a bad `Host`, an oversized header and an oversized URL: each style of error is a different server. `OPTIONS` with `Max-Forwards: 0, 1, 2` can make them answer in turn.
+- **Aim at the pair.** A probe only reaches as far as its path goes. A cached file stops at the CDN, a redirect often at the balancer, a dynamic uncached path reaches the app. Run the same probe on one path of each kind.
+- **Get past the first server.** If it rewrites `Transfer-Encoding`, the inner pair never sees your variant. Use the ones it forwards untouched, or HTTP/2 downgrade. When it normalises everything, stop working on that pair.
+- **Connection state** is a relative of this: some proxies check or route only the first request on a connection. Send an allowed `Host` first, then the internal one on the same connection, and compare with the internal one alone.
+
 ## False Positives
 
 - General network latency or server-side processing delays unrelated to smuggling

@@ -43,7 +43,7 @@ plus `curl`/`websockets` from a page served on `127.0.0.1:8088`.
 | Local WebSocket server | `new WebSocket('ws://127.0.0.1:PORT')` from your origin | no Origin check → CSWSH (`websocket`) |
 | Auto-update | MitM-able HTTP update URL, unsigned packages, signature check before vs after download (TOCTOU), downgrade to vulnerable signed version | remote code execution via update (prove with your own server in a lab setup) |
 | Embedded browser views | loading remote content with privileged bridges | XSS → native bridge = RCE |
-| File format parsing | project/config files that execute macros, scripts or load plugins on open | "open this file" RCE (one-click; check program's stance on social-engineering requirement) |
+| File format parsing | project/config files that execute macros, scripts or load plugins on open | "open this file" RCE (one-click; check program's stance on social-engineering requirement). For whole project folders see `untrusted_project_folders` |
 
 ## Local attack paths (elevated components)
 

@@ -127,6 +127,7 @@ Concurrency bugs enable duplicate state changes, quota bypass, financial abuse, 
 
 - Concurrent consumption of one-time tokens (reset codes, magic links) to mint multiple sessions
 - Verify consume is atomic
+- Login itself: some apps write the username into the session, then run the slow password hash, then clear it again. While the hash runs, a second request with the **same session cookie** is that user. The clue is a login that takes 100 ms or more longer for a user that exists
 
 ## Chaining Attacks
 
@@ -151,6 +152,7 @@ Concurrency bugs enable duplicate state changes, quota bypass, financial abuse, 
 | Multi-endpoint | `apply_coupon` and `checkout` (or `change_email` and `confirm_email`) in the same burst | state mixes two flows (e.g. confirmation sent for one address, applied to another) |
 | Partial construction | create object + immediately use it before its permissions/owner are set | access to an object in a half-initialised state |
 | TOCTOU on auth | revoke/downgrade and use in parallel | action succeeds after revocation |
+| Login writes the session too early | with one cookie: a login as your *second* account with a wrong password, and `GET /me` every 20–40 ms until it answers | `/me` shows the second account before the login returns 401. Always refused: also try a server without session locks in front (PHP locks hide it) |
 | Rate limits | burst of OTP/login attempts in one packet | more attempts processed than the limit |
 
 ## Sending the burst

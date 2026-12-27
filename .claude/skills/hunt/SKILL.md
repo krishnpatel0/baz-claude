@@ -22,7 +22,7 @@ Start these in your first turn, one `hunter` each, together with one for every a
 - **Dorks and leaks** (`search_dorks`): what search engines, archives, code hosts and buckets already give away.
 - **Hidden surface** (`hidden_surface`): the parameters, routes, API versions, portals and schemas nobody links to.
 - **Accounts** (`account_setup`): attacker and victim, each signed in within its own browser session, plus roles where they exist. Most paid bugs need them. If sign-in needs the user (Google, Steam, a phone), open it to them in your first minutes the way `account_setup` says, and hunt meanwhile. With saved accounts, sign in yourself before you brief anyone who needs them; it takes a minute. If one asks for a code only the user has, don't wait for it: sign up a new one by email where the site allows it. Once you are signed in, tell the agents the session names and send new hunters into everything behind the login.
-- **You**: use the product like a customer. Then write `/workspace/threat_model.md`: what is worth stealing, who could try, where trust changes hands, what a critical would look like here.
+- **You**: use the product like a customer. Then write `/workspace/threat_model.md`: what is worth stealing, who could try, where trust changes hands, what a critical would look like here. If `/workspace/program/policy.md` exists, read once what this program counts as a real bug and which line it must cross (another customer's data, their servers, not only your own organisation), and write that down as the prize. Brief hunters with the prize, not with the policy.
 
 New hosts, product names, endpoints or logged-in areas send these agents out again.
 
@@ -35,6 +35,7 @@ Assets that need their own kind of hunter:
 | Android app | `asset_acquisition`, `android_apps` (its backend API goes to web agents) |
 | iOS app | no agent; its backend API goes to web agents |
 | Desktop client, CLI, SDK, IDE plugin | `asset_acquisition`, `desktop_applications`, `reverse_engineering`, `electron_desktop_apps` |
+| Tool that opens other people's projects (CLI, editor or its extension, AI coding agent, build tool) | `untrusted_project_folders` with the row above |
 | Browser extension | `asset_acquisition`, `browser_extensions` |
 | IoT, firmware, device cloud | `iot_firmware`, `reverse_engineering` |
 | Code-execution product (notebooks, CI, cloud IDE, AI code tools) | `sandbox_escape`, `linux_privilege_escalation` |
@@ -71,6 +72,8 @@ Whenever you have nothing better to do, read the board. Give open leads and unto
 ## Proof and severity
 - The finder files, then keeps pushing the same bug for more impact. A proven chain is one report, titled by its final impact.
 - The `reviewer` agent gets only the finding's id, reproduces it from the report alone, tries to explain it away, and suggests a severity. What can't be reproduced is fixed or withdrawn.
+- Real and accepted are two questions. A real bug this program doesn't pay for goes back to its finder first: what would carry it over the line? If nothing does, withdraw it with that reason and keep it on the board as a `primitive`, because a later bug may complete the chain. When the policy can be read either way, leave it filed and tell the user.
+- A wrong "not vulnerable" costs more than a wrong finding, and nobody else looks for it. When a lead that could have been critical is closed on thin evidence (one request, one role, a 403 nobody explained, source reading only), give its board id to a `reviewer`. A few per hunt, the most valuable ones.
 - You set the final severity with `update_finding` (`severity`, `cvss_vector`). It is your judgment, not a formula: all of what is proven, whose data or money, how many users, what the attacker needs, and what the program pays for. A severity the triager will cut costs the user more than a modest one that holds, and one that is too low costs them the bounty.
 - `list_findings` shows in `to_fix` what a triager would still ask for. Have the finder or the reviewer look at it before the hunt ends; what doesn't fit the bug can stay.
 

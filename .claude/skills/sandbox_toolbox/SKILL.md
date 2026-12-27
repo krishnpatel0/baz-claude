@@ -50,7 +50,7 @@ upstream, not the host: retry direct with `curl --noproxy '*'`.
 ## Code analysis
 
 `opengrep` (alias `semgrep`; rules in `/opt/opengrep-rules`), `ast-grep`/`sg`,
-`bandit`, `eslint`, `jshint`, `trivy fs`, `govulncheck`.
+`bandit`, `eslint`, `jshint`, `trivy fs`, `govulncheck`, `zizmor` (GitHub Actions).
 
 ## Mobile, reversing, firmware, native
 

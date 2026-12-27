@@ -102,6 +102,8 @@ mark_safe(user_input)
 |safe filter in templates
 Template(user_input).render(...)  # SSTI if user controls template source
 ```
+With the last one, `{{ messages.storages.0.signer.key }}` prints `SECRET_KEY` (`ssti`, Django templates).
+
 Jinja2 backend without autoescape: `{{7*7}}`, RCE gadgets if sandbox misconfigured.
 
 ### CSRF

@@ -23,7 +23,7 @@ SSTI happens when user input reaches a template engine as syntax instead of as d
 - YAML / TOML / JSON values whose strings are later evaluated through a template
 
 **Engines in scope**
-- Python: Jinja2, Mako, Django (limited)
+- Python: Jinja2, Mako, Django (no code execution, but it can give up `SECRET_KEY`)
 - Java: Velocity, Freemarker, Thymeleaf (with SpEL), JSP EL
 - JS / Node: Handlebars, Nunjucks, EJS, Pug, Marko, Dust
 - Ruby: ERB, Haml, Slim
@@ -73,6 +73,18 @@ When output isn't reflected:
 - **Length / ETag diff**: payload whose evaluation changes the body length, even if the value isn't directly visible
 
 ## Key Vulnerabilities
+
+### Django templates (Python)
+
+`{{7*7}}` is a `TemplateSyntaxError` here and names starting with `_` are refused, so the Jinja payloads all fail. That is the fingerprint, not a dead end: dots still walk every object in the template context.
+
+| Probe | Gives |
+|---|---|
+| `{{ messages.storages.0.signer.key }}` | `b'django.http.cookies<SECRET_KEY>'` when the messages context processor is on (the default project has it), even though `{{ settings.SECRET_KEY }}` is empty. Checked on Django 6.1 |
+| `{{ request.user.password }}`, `{{ request.session.items }}`, `{{ request.META }}` | your own hash and session, server variables and internal headers |
+| `{% debug %}` | the whole context, only with `DEBUG=True` |
+
+Decode the HTML entities and drop the `django.http.cookies` prefix. What the key is worth is in `django` (signed cookies, reset tokens): prove it by forging a value for your own second account.
 
 ### Jinja2 / Mako (Python)
 
