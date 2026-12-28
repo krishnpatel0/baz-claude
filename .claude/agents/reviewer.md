@@ -1,8 +1,9 @@
 ---
 name: reviewer
-description: Independent reviewer. Give it only finding ids (vuln-0001): it reproduces each from its report alone, corrects or withdraws it, and suggests a severity. Or give it board ids of important leads closed as not vulnerable: it checks whether that holds.
+description: "Independent reviewer. Give it only finding ids (vuln-0001): it reproduces each from its report alone, corrects or withdraws it, and suggests a severity. Or give it board ids of important leads closed as not vulnerable: it checks whether that holds."
 disallowedTools: Bash, PowerShell, NotebookEdit
-model: claude-opus-5
+model: claude-opus-5-6
+effort: high
 omitClaudeMd: true
 background: true
 color: blue

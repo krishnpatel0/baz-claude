@@ -134,7 +134,7 @@ Keys and mailboxes go in `~/.baz/cli-config.json`, outside this folder, or in en
 | `SHODAN_API_KEY`, `EXA_API_KEY` | Shodan, and a further search engine for dorks |
 | `BAZ_GOOGLE_PLAY_EMAIL`, `BAZ_GOOGLE_PLAY_AAS_TOKEN` | Downloading Android apps |
 
-**Models.** Hunters and the reviewer run on the model named in `.claude/agents/hunter.md` and `reviewer.md` (`model:`). `sonnet` makes your plan last longer.
+**Models.** Hunters and the reviewer run on the model named in `.claude/agents/hunter.md` and `reviewer.md` (`model:`). The reviewer has the stronger one, with high effort, because it decides what goes out. `sonnet` makes your plan last longer.
 
 **Report library.** `search_reports` and `search_payloads` read a library of disclosed reports in `~/.baz/knowledge`. It is not part of this repo: build it with `uv run baz knowledge build` in [Baz](https://github.com/krishnpatel0/baz). Hunts work without it.
 
@@ -224,7 +224,7 @@ Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, h
 | The image build cannot get Caido | Run `bash sandbox/base/scripts/fetch-caido.sh` on your computer, then build again |
 | The agent list is empty after a pause | Normal: they are saved. Type `continue`, or run `.\claude resume` |
 | `No hunt with a saved chat was found` | That hunt has no saved chat. Type `/hunt <its name>` in a new one; new agents go on from its files |
-| Usage runs out quickly | Say "use 2 hunters at most", or set `model: sonnet` for the agents |
+| Usage runs out quickly | Say "use 2 hunters at most", or set `model: sonnet` for the hunters |
 
 ## Credits and licence
 

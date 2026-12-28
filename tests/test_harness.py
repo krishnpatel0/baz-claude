@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -219,3 +220,12 @@ def test_another_chat_does_not_take_over_a_hunt(tmp_path, monkeypatch):
     assert hunt.hunt("resume", name="h", new_agents=True) == "the brief"
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "a")
     assert hunt.hunt("resume", name="h") == "the brief"
+
+
+def test_every_agent_and_skill_header_is_valid():
+    """An unquoted value with ": " in it breaks the header, and Claude Code may then ignore the settings in it."""
+    root = Path(__file__).parents[1] / ".claude"
+    for path in [*root.glob("agents/*.md"), *root.glob("skills/*/SKILL.md")]:
+        header = path.read_text(encoding="utf-8").split("---\n")[1].splitlines()
+        assert {"name", "description"} <= {line.split(":")[0] for line in header}, path
+        assert not [line for line in header if ": " in line.split(": ", 1)[-1] and line.split(": ", 1)[1][0] not in "\"'"], path
