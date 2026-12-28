@@ -140,7 +140,7 @@ Keys and mailboxes go in `~/.baz/cli-config.json`, outside this folder, or in en
 
 Two things are set for this folder only:
 
-- **Long chats are summarised** at 250,000 tokens for the lead (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` in `claude.cmd`) and 200,000 for a hunter (`autoCompactWindow` in `.claude/agents/hunter.md`). Lower uses fewer tokens, higher remembers more detail.
+- **Long chats are summarised** at about 215,000 tokens for the lead (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` in `claude.cmd`) and 200,000 for a hunter (`autoCompactWindow` in `.claude/agents/hunter.md`). It happens about 33,000 below the number you set. Lower uses fewer tokens, higher remembers more detail.
 - **Skills that have nothing to do with hunting are hidden** from Claude (`skillOverrides` in `.claude/settings.json`), because the list has a size limit and ours were being cut. You can still type them. Put your own personal ones in `.claude/settings.local.json`.
 
 ## The sandbox

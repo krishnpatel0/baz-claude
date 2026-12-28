@@ -19,6 +19,10 @@ The most upvoted disclosed reports have about 240 words and a 60-character title
 
 Real endpoints, ids and values, never masked. One honest line about any limit. No textbook explanation of the bug class, no filler, each fact once. The tool lays the report out; you supply the words and the proof.
 
+## Before you file: is it meant to work this way?
+
+Read what the product's own docs say about the feature, its settings and its warnings. The best-looking bugs die here: a "Critical" that let an outsider's pull request start a build was a documented rule about who may start one. If the docs describe what you found, it is not a bug, unless you break something they promise. Then quote that promise in the summary: it is your strongest sentence. Put what you checked in `counterevidence`.
+
 ## Evidence: capture it while you confirm
 
 The run in which you confirm the bug is the evidence run. Don't reproduce it again later for the pictures: one-time effects (an alert, a race, an OTP, a changed state) will not come back. A step can carry any of these, and one step can combine a screenshot with a command:

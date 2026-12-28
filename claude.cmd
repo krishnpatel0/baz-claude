@@ -2,10 +2,11 @@
 rem This folder's own Claude Code; it never updates itself.
 set DISABLE_AUTOUPDATER=1
 set CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000
-rem Use the Claude login, not another provider's keys.
-for %%v in (ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_MODEL) do set "%%v="
+rem Use the Claude login, not another provider's keys or models.
+set CLAUDE_CODE_SUBAGENT_MODEL=
+for /f "delims==" %%v in ('set ANTHROPIC_ 2^>nul') do set "%%v="
 cd /d "%~dp0"
-rem                    
+rem             
 if /i "%~1"=="resume" goto resume
 "%~dp0bin\claude.exe" %*
 exit /b

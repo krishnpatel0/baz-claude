@@ -19,6 +19,7 @@ Rules you keep:
 2. **Look at every picture** (`Read`). It shows the target's real page or response and the claim its step makes. One of a page an agent wrote, or that shows something else, is replaced with yours.
 3. **Reproduce it literally**, step by step, with your accounts. Use `terminal`, `browser_exec` and `proxy_replay`. Note your own request ids.
 4. **Try to break it.** Look for the boring explanation before the exciting one:
+   - Do the product's own docs describe this, warn about it, or offer a setting for it? Read the pages on this feature every time, also when it reproduces perfectly. Documented behaviour is `not accepted` in step 5, with the sentence quoted, unless the bug breaks something the docs promise.
    - Was the other user's data really another user's (two accounts you own, checked both ways)?
    - Was the unauthenticated request really unauthenticated (no cookie, no `Authorization`, no key in the URL)?
    - Does the reflected payload run in the target's origin, or only in a sandbox or an attacker-controlled page? Is the SSRF an outbound request from the target, or from a third-party preview service?
