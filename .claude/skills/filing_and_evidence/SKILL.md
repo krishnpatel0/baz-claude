@@ -17,7 +17,7 @@ The most upvoted disclosed reports have about 240 words and a 60-character title
 4. **Impact**: what an attacker really gets, from whom, how many, shown with the real data.
 5. **Fix**: a sentence or two.
 
-Real endpoints, ids and values, never masked. One honest line about any limit. No textbook explanation of the bug class, no filler, each fact once. The tool lays the report out; you supply the words and the proof.
+Real endpoints, ids and values, so it can be repeated. Only other people's personal data and live secrets are partly masked (see Impact). One honest line about any limit. No textbook explanation of the bug class, no filler, each fact once. The tool lays the report out; you supply the words and the proof.
 
 ## Before you file: is it meant to work this way?
 
@@ -54,7 +54,8 @@ Argue the strongest case against the finding and put it in `counterevidence` (it
 1. **The real action.** You tested the request that changes state, not a preview page.
 2. **A boundary exists.** The object is meant to be private. A public pastebin's pastes are public.
 3. **It is delivered.** A reflection executes, a redirect navigates, a fixed session can be planted. Without delivery it is usually a `primitive` on the board, not a report.
-4. **The severity matches the proof.** No "could lead to": a critical needs a demonstrated takeover, RCE or other users' sensitive data. And no discount for what you didn't test: try it on our own accounts instead. See `severity_calibration`.
+4. **Somebody is hurt.** Say in one sentence who the victim is and what they lose. A count, a version, a name that is public anyway or a missing header hurts nobody: that is a `fact` on the board.
+5. **The severity matches the proof.** No "could lead to": a critical needs a demonstrated takeover, RCE or other users' sensitive data. And no discount for what you didn't test: try it on our own accounts instead. See `severity_calibration`.
 
 Only our own accounts and data. The severity is your judgment, from what you proved on this target: give the `severity` and the `cvss_vector` you can defend, and make them agree or say why they don't. The lead sets the final one.
 
@@ -62,7 +63,22 @@ Only our own accounts and data. The severity is your judgment, from what you pro
 
 The response the bug gave you is the impact, so open it and show it: "returned 200, records not inspected" proves nothing to a triager. One such response is enough.
 
-When the bug returns someone else's data, save what it returned to a JSON or CSV file, values exactly as returned, pass its path as `records`, and give `records_total` for how many are reachable. The report shows up to 10 in a table and attaches them all as `records.json` (a single record is only in the report). Put the telling fields first (email, name, phone, address, document number). Prove scale by counting: the API's total, pagination, a sampled id range. Never download the whole dataset. If a data file is the impact (a leaked archive), add it as a `file` step.
+When the bug returns other people's data, the triager has to see it, and a few records do that. Show it with our second account first. Then take **5 to 10 real records** from an answer you already have, unless the program says to stop at the first sight of user data: then one is enough. Mask each personal value so it is still clearly real: `jo***@gmail.com`, `+91 98*****21`, `Ma*** S.`; for a password, key or token only the first 4 characters and its length. Keep ids, field names, dates and roles whole. Save the masked rows to a JSON or CSV file, pass its path as `records`, and give `records_total` for how many are reachable. Put the telling fields first (email, name, phone, address, document number). For the picture, let the command or console script print the masked rows itself, so picture and table agree. Data of our own test accounts stays unmasked. Prove scale by counting: the API's total, pagination, a sampled id range. Never download the whole dataset, and delete unmasked copies from `/workspace`.
+
+What makes the impact visible, by class (ideas, not a checklist; always the smallest thing that proves it):
+
+| Bug | Show |
+|---|---|
+| Personal data, IDOR | 5 to 10 masked records, which fields, how many are reachable, who could read them |
+| Account takeover | Our victim account's own page open in the attacker's browser, with its email |
+| XSS, CSRF | What changed or was read in our victim account, not only the alert |
+| Access control, roles | The same call refused before and accepted now, and the change seen by an admin |
+| SSRF, file read, XXE | An answer only the server could get: an internal host name, one harmless file such as `/etc/hostname` |
+| Code execution, injection | `id` and the host name; for SQL the version, the current user and table names, no table contents |
+| Money, limits, races | Balance or invoice before and after, on our account, at the smallest value |
+| Leaked key or secret | Where it is public, what it belongs to, one harmless call showing it is live |
+| Open redirect, takeover of a host | The browser on the other site; a harmless page of ours on the taken name |
+ If a data file is the impact (a leaked archive), add it as a `file` step.
 
 ## After filing: push it to its maximum
 

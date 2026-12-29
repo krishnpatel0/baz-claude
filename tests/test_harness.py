@@ -33,6 +33,13 @@ def test_board_is_a_shared_queue(folder):
     assert board.open_count() == 0 and "Runs Rails" in board.board("list", kind="fact")
 
 
+def test_open_work_comes_before_facts(folder):
+    board.board("add", items=[{"title": "chase me"}, {"kind": "primitive", "title": "small weakness"}])
+    board.board("add", items=[{"kind": "fact", "title": f"fact {n}"} for n in range(130)])
+    said = board.board("list")
+    assert said.index("chase me") < said.index("small weakness") < said.index("fact 129")
+
+
 def test_board_names_skills_that_fit(folder):
     said = board.board("add", items=[{"title": "SAML SSO: own IdP asserts another user's email"}, {"kind": "fact", "title": "SAML SSO"}])
     assert said.count("may help") == 1 and "saml" in said and "search_reports" in said
@@ -113,6 +120,8 @@ def test_a_hunt_is_started_continued_and_briefed(tmp_path, monkeypatch):
     assert "http://host.docker.internal:8899" in said and "focus on billing" in said and "Board: empty" in said
     name = common.hunt_id()
     assert name in hunt.hunt("list") and common.targets() == ["http://host.docker.internal:8899"]
+    (common.hunt_dir() / "threat_model.md").write_text("CSRF | billing | nobody yet", encoding="utf-8")
+    assert "CSRF | billing | nobody yet" in hunt.brief()
     assert "now the API" in hunt.hunt("resume", name=name, instruction="now the API")
     with pytest.raises(ValueError, match=name):
         hunt.hunt("resume", name="other")

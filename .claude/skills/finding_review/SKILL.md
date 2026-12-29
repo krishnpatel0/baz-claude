@@ -13,6 +13,19 @@ Rules you keep:
 - **Leave no trace in the report.** It reads as one hunter's work. What you did goes in `review`, never into the summary or impact ("at review time...", "independently confirmed"), and it is not another step: add or replace a step only when it proves something the report didn't. If the steps hold up, leave them as they are.
 - **Same limits as everyone.** Scope, program rules, rate limits, nothing destructive, only our own accounts and data.
 
+## The first five minutes: would a triager close it?
+
+Triagers close most reports before reproducing anything. Ask what they ask, in this order, and stop at the first clear no:
+
+1. **Scope:** is the asset in scope, and was it tested the way the program allows?
+2. **Policy:** is this class on its list of things it doesn't pay for (step 5)?
+3. **By design:** do the docs describe it or offer a setting for it (step 4)?
+4. **Victim:** who is hurt, and what do they lose? "The attacker's own organisation" or "a number is visible" is nobody.
+5. **Attacker:** what must they already have? If a trusted admin has to help or switch something unusual on, say so.
+6. **Duplicate:** the same root cause in `list_findings`, or in `search_reports` for this program?
+
+A clear no goes to the lead at once with the sentence that settles it, before you spend an hour reproducing. Not sure? Go on: a doubt is not a no.
+
 ## For each finding
 
 1. **Read it like a triager.** What is claimed? Who is the attacker, what do they need, what do they get? Is the impact a fact the steps prove or a possibility?
@@ -29,7 +42,8 @@ Rules you keep:
    - Would its console code, script and links work for a stranger who pastes them?
 5. **Would this program take it?** A separate question from whether it is real. Read what qualifies and what doesn't in `/workspace/program/policy.md`, if there is one (typical exclusions: self-XSS, missing headers, logout CSRF, rate limits without impact, version disclosure). Say `accepted`, `not accepted` with the policy's line, or `unclear`. For `not accepted`, name what would carry it over the line, such as the same bug reaching another organisation. Never call a real bug false because the program doesn't want it, and don't withdraw it for that: the lead decides.
 6. **Suggest a severity, honestly, in both directions.** Score CVSS from everything you reproduced, not what was claimed (`severity_calibration`). Something nobody tested doesn't lower it: test it with your own accounts if it is harmless, and say when the filed rating is too low. Weigh the target: the program's severity table, how critical the asset is, how sensitive the data, how many users, what the attacker needs. You suggest; the lead sets the final one.
-7. **Look for more impact.** A status code or a byte count is not impact. Open the response the bug already gave you, say what it holds (whose data, which fields, how many) and add it as a step with its picture: an admin list that loads for a normal user is shown, not just "returned 200". That is what decides between medium and critical. If you see a way to push it further (more data, another tenant, write instead of read, a chain with another finding), say so in your note.
+7. **Is the impact visible?** A stranger should see it within a minute: the masked records, the victim's page, the before and after (`filing_and_evidence`, Impact). Other people's personal data unmasked, or more than about 10 records, is a defect: mask it.
+8. **Look for more impact.** A status code or a byte count is not impact. Open the response the bug already gave you, say what it holds (whose data, which fields, how many) and add it as a step with its picture: an admin list that loads for a normal user is shown, not just "returned 200". That is what decides between medium and critical. If you see a way to push it further (more data, another tenant, write instead of read, a chain with another finding), say so in your note.
 
 ## Verdict, recorded with `update_finding`
 

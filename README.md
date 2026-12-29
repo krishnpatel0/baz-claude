@@ -100,7 +100,7 @@ hunts/<name>/
 │   ├── report.md        steps, impact, severity, attachments
 │   ├── *.png            a picture for the steps that matter
 │   ├── *.py, *.sh       the script shown in the report, if one was used
-│   └── records.json     the full data, when the report shows only a few records
+│   └── records.json     the records as a file, personal values of real people masked
 ├── recon/               subdomains, hosts, URLs, dork results
 ├── task.md              what you asked for
 └── board.db             leads, surfaces and facts the agents shared

@@ -135,7 +135,7 @@ def board(action: str, items: list[dict[str, Any]] | None = None, id: int | None
                 args.append(f"%{search}%")
             rows = db.execute(
                 f"SELECT {','.join(_FIELDS)} FROM items WHERE {' AND '.join(where)}"
-                " ORDER BY status='closed', updated DESC LIMIT 120", args).fetchall()
+                " ORDER BY status='closed', CASE kind WHEN 'fact' THEN 2 WHEN 'primitive' THEN 1 ELSE 0 END, updated DESC LIMIT 120", args).fetchall()
             counts = db.execute("SELECT kind,status,count(*) n FROM items GROUP BY kind,status").fetchall()
             head = "Board: " + (", ".join(f"{c['n']} {c['status']} {c['kind']}" for c in counts) or "empty")
             return "\n".join([head, *(_line(r) for r in rows)])

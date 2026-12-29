@@ -444,8 +444,8 @@ def register() -> None:
         "summary": {"type": "string", "description": "2-4 plain sentences."},
         "impact": {"type": "string", "description": "What an attacker gets, from whom, how many."},
         "fix": {"type": "string", "description": "A sentence or two."},
-        "records": {"type": "string", "description": "Path of a JSON, JSON-lines or CSV file with the real records the "
-                    "bug returned. The report shows 10 of them and attaches them all."},
+        "records": {"type": "string", "description": "Path of a JSON, JSON-lines or CSV file with real records the bug "
+                    "returned. For real people: 5 to 10, personal values partly masked (jo***@gmail.com). The report shows up to 10."},
         "records_total": {"type": "integer", "description": "How many records are reachable (counted, not downloaded)."},
         "counterevidence": {"type": "string", "description": "The strongest case against this finding. Not in report.md."},
         "chained_with": {"type": "array", "items": {"type": "string"}, "description": "Ids of related findings, e.g. vuln-0002."}}
