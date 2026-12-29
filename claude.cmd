@@ -6,9 +6,11 @@ rem Use the Claude login, not another provider's keys or models.
 set CLAUDE_CODE_SUBAGENT_MODEL=
 for /f "delims==" %%v in ('set ANTHROPIC_ 2^>nul') do set "%%v="
 cd /d "%~dp0"
-rem             
+rem .\claude api ...: the provider, models and request limit in .claude\api.json.
+set "api="
+if /i "%~1"=="api" set "api=--settings .claude\api.json"& shift /1
 if /i "%~1"=="resume" goto resume
-"%~dp0bin\claude.exe" %*
+if defined api ("%~dp0bin\claude.exe" %api% %1 %2 %3 %4 %5 %6 %7 %8 %9) else "%~dp0bin\claude.exe" %*
 exit /b
 
 rem .\claude resume [hunt name]: reopen the last hunt's chat and wake its agents.
@@ -16,4 +18,4 @@ rem .\claude resume [hunt name]: reopen the last hunt's chat and wake its agents
 set "chat="
 for /f %%s in ('uv run --quiet python -m baz.hunt %2') do set "chat=%%s"
 if not defined chat echo No hunt with a saved chat was found. Start .\claude and type /hunt continue. & exit /b 1
-"%~dp0bin\claude.exe" --resume %chat% "Go on with the hunt from exactly where it stopped: first wake every agent that was paused or cut off."
+"%~dp0bin\claude.exe" %api% --resume %chat% "Go on with the hunt from exactly where it stopped: first wake every agent that was paused or cut off."

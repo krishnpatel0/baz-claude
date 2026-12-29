@@ -66,6 +66,15 @@ copy (Get-Command claude.exe).Source bin\claude.exe
 
 The first time, sign in and say yes to trusting the folder and its `baz` tools. On macOS or Linux, run `claude` in the folder instead. In the Claude desktop app, open the folder in the Code tab.
 
+## Use another provider's key
+
+`.\claude api` starts Claude Code on a Claude-compatible API instead of your Claude login; `.\claude api resume` reopens a hunt on it.
+
+1. Copy `.claude\api.example.json` to `.claude\api.json`. Set the address (without `/v1`) and the provider's name for each model: `model` is the lead; under `modelOverrides`, `claude-opus-5` is the hunters and `claude-opus-5-6` the reviewer.
+2. In `~/.baz/cli-config.json`, under `env`, set `GATEWAY_API_KEY` and `GATEWAY_RPM` (requests per minute, 30 if unset).
+
+Before each request a hook waits for a free slot, shared by all agents and open hunts. It uses three quarters of the limit, because retries and context summaries are not all visible to it. The provider sees everything the agents send, so check that a program allows that first.
+
 ## Commands
 
 **In the chat**
