@@ -134,7 +134,7 @@ Keys and mailboxes go in `~/.baz/cli-config.json`, outside this folder, or in en
 | `SHODAN_API_KEY`, `EXA_API_KEY` | Shodan, and a further search engine for dorks |
 | `BAZ_GOOGLE_PLAY_EMAIL`, `BAZ_GOOGLE_PLAY_AAS_TOKEN` | Downloading Android apps |
 
-**Models.** Hunters and the reviewer run on the model named in `.claude/agents/hunter.md` and `reviewer.md` (`model:`). The reviewer has the stronger one, with high effort, because it decides what goes out. `sonnet` makes your plan last longer.
+**Models.** Hunters and the reviewer run on the model named in `.claude/agents/hunter.md` and `reviewer.md` (`model:`). The reviewer has the stronger one, with high effort, because it decides what goes out. The lead runs on your own default model (`/model`), with high effort (`effortLevel` in `.claude/settings.json`). `sonnet` makes your plan last longer.
 
 **Report library.** `search_reports` and `search_payloads` read a library of disclosed reports in `~/.baz/knowledge`. It is not part of this repo: build it with `uv run baz knowledge build` in [Baz](https://github.com/krishnpatel0/baz). Hunts work without it.
 

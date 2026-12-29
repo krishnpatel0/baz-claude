@@ -16,6 +16,8 @@
   "env": {
     "SLASH_COMMAND_TOOL_CHAR_BUDGET": "48000"
   },
+  "disableClaudeAiConnectors": true,
+  "effortLevel": "high",
   "skillOverrides": {
     "dataviz": "user-invocable-only",
     "update-config": "user-invocable-only",
@@ -38,6 +40,5 @@
     "artifact-design": "user-invocable-only",
     "artifact-diagramming": "user-invocable-only",
     "artifact-capabilities": "user-invocable-only"
-  },
-  "disableClaudeAiConnectors": true
+  }
 }
