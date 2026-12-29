@@ -6,9 +6,13 @@ rem Use the Claude login, not another provider's keys or models.
 set CLAUDE_CODE_SUBAGENT_MODEL=
 for /f "delims==" %%v in ('set ANTHROPIC_ 2^>nul') do set "%%v="
 cd /d "%~dp0"
-rem .\claude api ...: the provider, models and request limit in .claude\api.json.
+rem .\claude api ...: another provider and its models, see "Use another provider's key" in README.md.
 set "api="
-if /i "%~1"=="api" set "api=--settings .claude\api.json"& shift /1
+if /i not "%~1"=="api" goto login
+shift /1
+for /f "delims=" %%s in ('uv run --quiet python -m baz.api settings') do set api=--settings "%%s"
+if not defined api exit /b 1
+:login
 if /i "%~1"=="resume" goto resume
 if defined api ("%~dp0bin\claude.exe" %api% %1 %2 %3 %4 %5 %6 %7 %8 %9) else "%~dp0bin\claude.exe" %*
 exit /b

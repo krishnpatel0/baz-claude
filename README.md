@@ -2,9 +2,9 @@
 
 **Baz** (बाज़, *falcon*) turns [Claude Code](https://code.claude.com) into a bug bounty hunting team. A lead agent plans the hunt, sends out hunters side by side, has every finding checked by an independent reviewer, and leaves you reports with screenshots and a script.
 
-![License](https://img.shields.io/badge/license-Apache%202.0-3b82f6?style=flat-square) ![Python](https://img.shields.io/badge/python-3.12+-f97316?style=flat-square) ![Sandbox](https://img.shields.io/badge/sandbox-Kali%20%2B%20Docker-0f172a?style=flat-square) ![Skills](https://img.shields.io/badge/skills-185-f59e0b?style=flat-square)
+![License](https://img.shields.io/badge/license-Apache%202.0-3b82f6?style=flat-square) ![Python](https://img.shields.io/badge/python-3.12+-f97316?style=flat-square) ![Sandbox](https://img.shields.io/badge/sandbox-Kali%20%2B%20Docker-0f172a?style=flat-square) ![Skills](https://img.shields.io/badge/skills-186-f59e0b?style=flat-square)
 
-- **No extra AI key.** It runs on your Claude plan.
+- **Your Claude plan, or another provider.** Log in with Claude and you need no key, or use a key with any models you like, one per role (see [API mode](#api-mode-other-providers-and-models)).
 - **186 skills** that agents load when they need them, from IDOR and OAuth to smart contracts.
 - **A Kali sandbox** in Docker, with a real browser and the Caido proxy, for the testing itself.
 - **Pause and go on.** Close the window and wake the same agents later, with what they know.
@@ -34,7 +34,7 @@ You can write to the lead at any time, for example "send two hunters at the expo
 
 ## Install
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/), [uv](https://docs.astral.sh/uv/), Git, a Claude plan and about 30 GB of free disk. It is developed on Windows 11; macOS and Linux are untested.
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/), [uv](https://docs.astral.sh/uv/), Git, a Claude plan (or another provider's key) and about 30 GB of free disk. It is developed on Windows 11; macOS and Linux are untested.
 
 **1. Get the code**
 
@@ -64,16 +64,49 @@ copy (Get-Command claude.exe).Source bin\claude.exe
 .\claude
 ```
 
-The first time, sign in and say yes to trusting the folder and its `baz` tools. On macOS or Linux, run `claude` in the folder instead. In the Claude desktop app, open the folder in the Code tab.
+The first time, sign in and say yes to trusting the folder and its `baz` tools. On macOS or Linux, run `claude` in the folder instead. In the Claude desktop app, open the folder in the Code tab. To use another provider instead of a Claude login, start with [API mode](#api-mode-other-providers-and-models).
 
-## Use another provider's key
+## API mode: other providers and models
 
-`.\claude api` starts Claude Code on a Claude-compatible API instead of your Claude login; `.\claude api resume` reopens a hunt on it.
+`.\claude api` runs the same hunts on another provider's key. Type your choice in the terminal first, then start it in the same window (Windows only):
 
-1. Copy `.claude\api.example.json` to `.claude\api.json`. Set the address (without `/v1`) and the provider's name for each model: `model` is the lead; under `modelOverrides`, `claude-opus-5` is the hunters and `claude-opus-5-6` the reviewer.
-2. In `~/.baz/cli-config.json`, under `env`, set `GATEWAY_API_KEY` and `GATEWAY_RPM` (requests per minute, 30 if unset).
+```powershell
+$env:BAZ_LLM = "openai/maker/model"
+$env:LLM_API_KEY = "your key"
+$env:LLM_API_BASE = "https://openrouter.ai/api/v1"
+$env:LLM_RPM = "30"
+.\claude api
+```
 
-Before each request a hook waits for a free slot, shared by all agents and open hunts. It uses three quarters of the limit, because retries and context summaries are not all visible to it. The provider sees everything the agents send, so check that a program allows that first.
+| Variable | What it sets |
+|---|---|
+| `BAZ_LLM` | The model for every role |
+| `BAZ_LLM_LEAD` | The lead, and any hunter the lead starts with `model: opus` |
+| `BAZ_LLM_HUNTER` | The hunters |
+| `BAZ_LLM_REVIEWER` | The reviewers |
+| `BAZ_LLM_HELPER` | The small helper that reads web pages |
+| `LLM_API_BASE`, `LLM_API_KEY` | The provider. Always type both, so a key never goes to the wrong one |
+| `LLM_RPM` | Requests per minute for everything together. Left out, it is your saved `GATEWAY_RPM`, or 30 |
+
+- **One model per role.** A role's own variable wins over `BAZ_LLM`, so you can set `BAZ_LLM` and change only the hunters.
+- **Check the first line it prints.** It shows the models, the provider and the limit that will be used.
+- **It lasts until you close the window.** Values saved permanently in Windows are ignored, because Strix and the older Baz use the same names.
+- **Model names** are the provider's own. `openai/` or `openrouter/` in front, as Strix writes them, is removed: `openai/maker/model` becomes `maker/model`, while `openai/gpt-6-luna` stays as it is.
+
+**What the provider needs.** Claude's own format (`/v1/messages`), not only OpenAI's, and a model with tool use and a context of about 256,000 tokens. Some models refuse security work; check that before a long hunt.
+
+**The request limit.** Before each request the agent waits for a free slot. There is one count for all roles, models, providers and open API-mode hunts together. It stops at three quarters of `LLM_RPM` (22 of 30), because it can't see retries and a few background requests. At most five agents run at once.
+
+**Save a default**, so that `.\claude api` works without typing anything:
+
+1. Copy `.claude\api.example.json` to `.claude\api.json`, which stays out of git.
+2. In it, set `ANTHROPIC_BASE_URL` (without `/v1`) and the models: `model` is the lead; under `modelOverrides`, `claude-opus-5` is the hunters and `claude-opus-5-6` the reviewers. `ANTHROPIC_DEFAULT_HAIKU_MODEL` is the helper.
+3. In `~/.baz/cli-config.json`, under `env`, put `GATEWAY_API_KEY` and `GATEWAY_RPM`.
+
+Claude Code may show hunters as "Opus 5" and reviewers as "Opus 5.6" in this mode; the first line it printed is what really runs. It asks for the deepest thinking (`CLAUDE_CODE_EFFORT_LEVEL` in the same file), though not every provider applies it.
+
+> [!WARNING]
+> The provider sees everything the agents send: targets, test logins and any data they find. Don't use one you don't trust, and check that a private program allows it. Some providers also forbid proxies or routers in front of their key; Baz uses none.
 
 ## Commands
 
@@ -95,6 +128,8 @@ Before each request a hook waits for a free slot, shared by all agents and open 
 | `.\claude` | A new chat. Start every new hunt in one |
 | `.\claude resume` | Reopen the hunt you opened last and wake its agents |
 | `.\claude resume <hunt name>` | The same for another hunt |
+| `.\claude api` | A new chat on another provider ([API mode](#api-mode-other-providers-and-models)) |
+| `.\claude api resume` | Reopen a hunt in API mode; add a hunt name if you like |
 | `dir hunts` | The names of your hunts |
 
 Agents can only be woken in their own chat, so use `resume` rather than `/hunt` to go on with a hunt. On macOS or Linux: `claude --resume $(uv run python -m baz.hunt)`.
@@ -142,8 +177,9 @@ Keys and mailboxes go in `~/.baz/cli-config.json`, outside this folder, or in en
 | `BAZ_MAIL_USER`, `BAZ_MAIL_APP_PASSWORD`, `BAZ_MAIL_IMAP_HOST` | A second mailbox |
 | `SHODAN_API_KEY`, `EXA_API_KEY` | Shodan, and a further search engine for dorks |
 | `BAZ_GOOGLE_PLAY_EMAIL`, `BAZ_GOOGLE_PLAY_AAS_TOKEN` | Downloading Android apps |
+| `GATEWAY_API_KEY`, `GATEWAY_RPM` | The saved key and request limit for API mode |
 
-**Models.** Hunters and the reviewer run on the model named in `.claude/agents/hunter.md` and `reviewer.md` (`model:`). The reviewer has the stronger one, with high effort, because it decides what goes out. The lead runs on your own default model (`/model`), with high effort (`effortLevel` in `.claude/settings.json`). `sonnet` makes your plan last longer.
+**Models with a Claude login.** Hunters and the reviewer run on the model named in `.claude/agents/hunter.md` and `reviewer.md` (`model:`). The reviewer has the stronger one, with high effort, because it decides what goes out. The lead runs on your own default model (`/model`), with high effort (`effortLevel` in `.claude/settings.json`). `sonnet` makes your plan last longer. API mode sets its own models and leaves these alone.
 
 **Report library.** `search_reports` and `search_payloads` read a library of disclosed reports in `~/.baz/knowledge`. It is not part of this repo: build it with `uv run baz knowledge build` in [Baz](https://github.com/krishnpatel0/baz). Hunts work without it.
 
@@ -220,7 +256,7 @@ Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, h
 | `CLAUDE.md` | How Claude leads a hunt |
 | `.claude/skills/hunt/` | The hunting playbook |
 | `.claude/agents/` | The hunter and the reviewer |
-| `baz/` | The tools |
+| `baz/` | The tools; `baz/api.py` is API mode and its request limit |
 | `sandbox/` | Both Docker images |
 | `tests/` | `uv run python -m pytest` |
 | `lab.py` | A practice app with planted bugs: `uv run python lab.py`, then `/hunt http://localhost:8899` |
@@ -234,6 +270,10 @@ Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, h
 | The agent list is empty after a pause | Normal: they are saved. Type `continue`, or run `.\claude resume` |
 | `No hunt with a saved chat was found` | That hunt has no saved chat. Type `/hunt <its name>` in a new one; new agents go on from its files |
 | Usage runs out quickly | Say "use 2 hunters at most", or set `model: sonnet` for the hunters |
+| API mode says `Type both LLM_API_BASE and LLM_API_KEY` | One of them is missing in this window. Set both, or neither to use your saved provider |
+| API mode: `model not found` or a 404 | Use the provider's exact model name, and an address that offers `/v1/messages` |
+| API mode: error 429 | You passed the provider's limit. Stop the hunt and set a lower `LLM_RPM` |
+| API mode: agents wait a lot | They are queuing for the request limit. Say "use 3 hunters at most" |
 
 ## Credits and licence
 
