@@ -134,7 +134,7 @@ Claude Code may show hunters as "Opus 5" and reviewers as "Opus 5.6" in this mod
 
 Agents can only be woken in their own chat, so use `resume` rather than `/hunt` to go on with a hunt. On macOS or Linux: `claude --resume $(uv run python -m baz.hunt)`.
 
-**Permissions.** Claude Code's auto mode suits hunts. It may stop an agent from deleting test data; you can add an exception for your own test accounts in `/permissions`, Auto mode tab.
+**Permissions.** With a Claude login, auto mode suits hunts: press Shift+Tab until the line under the prompt says auto mode. It may stop an agent from deleting test data; you can add an exception for your own test accounts in `/permissions`, Auto mode tab. API mode never stops to ask (it starts in `dontAsk` mode, shown as "don't ask on" under the prompt): Baz's tools, web search and files in `hunts/` are allowed, and anything else is refused at once, so the agent goes on another way. To allow more, add a rule to `.claude/settings.local.json`.
 
 ## What you get
 

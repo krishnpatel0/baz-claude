@@ -127,7 +127,8 @@ def brief() -> str:
     model = folder / "threat_model.md"
     goal = model.read_text(encoding="utf-8")[:6000] if model.exists() else "Not written yet."
     listed = "\n".join(f"/workspace/{p.relative_to(folder).as_posix()} ({p.stat().st_size:,} bytes)" for p in files[:60])
-    return (f"Hunt: {folder.name}\n/workspace is {folder.as_posix()} on this computer: use that path with Read, Write and Grep.\n\n"
+    return (f"Hunt: {folder.name}\n/workspace is {folder.as_posix()} on this computer: use that path with Read, Write and Grep, "
+            "or use the terminal, where /workspace works.\n\n"
             f"{(folder / 'task.md').read_text(encoding='utf-8')}\n\nPrize and coverage (/workspace/threat_model.md):\n{goal}\n\n{accounts.identities_note()}\n\n"
             f"Accounts saved for this target:\n{accounts.test_accounts('list')}\n\n{board.board('list')[:9000]}\n"
             "(The start of the board. Search the rest for your part: leads(action='list', search='...').)\n\n"

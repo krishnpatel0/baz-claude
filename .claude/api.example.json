@@ -5,6 +5,9 @@
     "claude-opus-5": "deepseek/deepseek-v4.1-flash",
     "claude-opus-5-6": "z-ai/glm-5.4"
   },
+  "permissions": {
+    "defaultMode": "dontAsk"
+  },
   "env": {
     "ANTHROPIC_BASE_URL": "https://api.example.com",
     "ANTHROPIC_DEFAULT_OPUS_MODEL": "anthropic/claude-opus-5",

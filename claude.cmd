@@ -6,11 +6,11 @@ rem Use the Claude login, not another provider's keys or models.
 set CLAUDE_CODE_SUBAGENT_MODEL=
 for /f "delims==" %%v in ('set ANTHROPIC_ 2^>nul') do set "%%v="
 cd /d "%~dp0"
-rem .\claude api ...: another provider and its models, see "Use another provider's key" in README.md.
+rem .\claude api ...: another provider, see "API mode" in README.md........
 set "api="
 if /i not "%~1"=="api" goto login
 shift /1
-for /f "delims=" %%s in ('uv run --quiet python -m baz.api settings') do set api=--settings "%%s"
+for /f "delims=" %%s in ('uv run --quiet python -m baz.api settings') do set api=--settings "%%s" --permission-mode dontAsk
 if not defined api exit /b 1
 :login
 if /i "%~1"=="resume" goto resume
