@@ -3,8 +3,9 @@
 ``settings`` prints the settings file to start Claude Code with: ``.claude/api.json``, changed by
 what the user typed in this window ($env:BAZ_LLM and friends, see ROLES). ``key`` prints the key for
 Claude Code's ``apiKeyHelper``. ``wait`` is the hook that runs before each model request: it holds
-the agent until a slot is free, and pauses the hunt when the 24-hour token limit is reached. There is
-one count for everything: all roles, models, providers and open hunts together.
+the agent until a slot is free, and pauses the hunt when the 24-hour token limit is reached. Both
+limits are the user's choice and off until set. There is one count for everything: all roles, models,
+providers and open hunts together.
 """
 
 from __future__ import annotations
@@ -79,7 +80,7 @@ def settings() -> tuple[dict, str]:
                 target[last] = model_id(name)
     models = config["modelOverrides"]
     return config, (f"API mode: lead {config['model']} | hunters {models['claude-opus-5']} | reviewers {models['claude-opus-5-6']}"
-                    f" | {urlsplit(config['env']['ANTHROPIC_BASE_URL']).hostname} | at most {limit()} requests a minute")
+                    f" | {urlsplit(config['env']['ANTHROPIC_BASE_URL']).hostname} | {f'at most {limit()} requests a minute' if limit() else 'no request limit set'}")
 
 
 def token_limit() -> int:
@@ -158,7 +159,9 @@ def paused(rows: list[tuple[float, int]], limit: int) -> str:
 
 
 def limit() -> int:
-    return max(1, int(int(typed("LLM_RPM") or setting("GATEWAY_RPM", "30")) * SHARE))
+    """Requests a minute the hunt may start, below what the user set; 0 means they set no limit."""
+    rpm = int(typed("LLM_RPM") or setting("GATEWAY_RPM", "0"))
+    return max(1, int(rpm * SHARE)) if rpm > 0 else 0
 
 
 def wait(ledger: Path, limit: int, window: float = 60.0) -> float:
@@ -203,7 +206,8 @@ def main() -> None:
             if (cap := token_limit()) and (why := paused(tokens(ledger, chats(), time.time()), cap)):
                 print(json.dumps({"continue": False, "stopReason": why, "systemMessage": why}))
                 return
-            wait(ledger, limit())
+            if most := limit():
+                wait(ledger, most)
         except (OSError, ValueError, KeyError, sqlite3.Error):
             time.sleep(15)  # no ledger: go slowly rather than unlimited
 

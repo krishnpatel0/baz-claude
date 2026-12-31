@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Put strange values into every field of one saved HTTP request, one at a time, and group the answers.
+
+    fuzz-inputs request.txt https://host [list.txt]
+
+request.txt is a raw request, as Caido shows it. Without a list it sends a short set of probe pairs;
+/usr/share/seclists/Fuzzing/big-list-of-naughty-strings.txt is the long one. About five requests a
+second (FUZZ_DELAY changes the pause), and it stops when the host pushes back. Strings that would do
+something if they worked (exit, touch, drop) are left out.
+"""
+
+import collections
+import copy
+import json
+import os
+import re
+import signal
+import statistics
+import sys
+import time
+import urllib.parse as url
+
+import requests
+import urllib3
+
+SHORT = ["z'z", r"z\'z", "z''z", 'z"z', r"z\"z", "7/0", "7/1", "${{<%[%'\"}}%\\", "(3*4/2", "(3*4/2)", "z\\", r"z\\", "/*z*/", "/z*/",
+         "id,99", "id,1", "../x", "./x", "..%2fx", "x%23", "x%3f", "", "-1", "1e309", "9" * 20, "A" * 20, "A" * 300, "A" * 5000,
+         "z\x00", "z\r\nz", "ß", "ı", "\u212a", "\u202ez", "\U0001f9ea"]
+TYPES = [None, True, [], {}, -1, 0, 1.5, 10**20, ["z"], {"z": "z"}]
+HARMFUL = re.compile(r"exit|touch|exec|system|drop |delete|shutdown|rm -|flushall|/dev/", re.I)
+SIGN = re.compile(r"traceback|exception|stack ?trace|syntax error|sqlstate|ora-\d+|undefined (?:index|method|variable)|unexpected token"
+                  r"|cannot read propert|panic:|fatal error|division by zero|[\w/.-]+\.(?:py|php|rb|java|go|cs|js|ts)[\":(, ]+(?:line )?\d+"
+                  r"|postgres|mysql|mongo|sqlite|sequelize|prisma|hibernate|django|laravel|econnrefused|unknown field|expected one of", re.I)
+DELAY = float(os.environ.get("FUZZ_DELAY", "0.2"))
+
+
+def leaves(node, at=()):
+    for key, value in node.items() if isinstance(node, dict) else enumerate(node):
+        yield (*at, key)
+        if isinstance(value, (dict, list)):
+            yield from leaves(value, (*at, key))
+
+
+def put(node, at, value):
+    node = copy.deepcopy(node)
+    inner = node
+    for key in at[:-1]:
+        inner = inner[key]
+    inner[at[-1]] = value
+    return node
+
+
+def swap(pairs, index, value):
+    return [(key, value if n == index else old) for n, (key, old) in enumerate(pairs)]
+
+
+class Request:
+    def __init__(self, text, base):
+        text = re.sub(r"\A(?:===.*===.*)?\s*", "", text.replace("\r\n", "\n"))  # proxy_view's title line
+        head, _, self.body = text.partition("\n\n")
+        first, *lines = head.split("\n")
+        self.method, target, *_ = first.split(" ")
+        self.path, query = url.urlsplit(target).path, url.urlsplit(target).query
+        self.query = url.parse_qsl(query, keep_blank_values=True)
+        found = [line.partition(":") for line in lines if ":" in line]
+        self.heads = {k.strip(): v.strip() for k, _, v in found
+                      if k.strip().lower() not in ("host", "content-length", "accept-encoding", "connection")}
+        kind = next((v for k, v in self.heads.items() if k.lower() == "content-type"), "")
+        self.kind = "raw"
+        self.body = self.body.strip("\n")
+        if self.body[:1] in ("{", "["):
+            self.kind, self.body = "json", json.loads(self.body)
+        elif "form-urlencoded" in kind:
+            self.kind, self.body = "form", url.parse_qsl(self.body, keep_blank_values=True)
+        self.base = base.rstrip("/")
+        self.web = requests.Session()
+        self.web.trust_env = False  # bulk work goes around Caido
+
+    def send(self, **change):
+        get = lambda name: change.get(name, getattr(self, name))  # noqa: E731
+        address = self.base + get("path") + ("?" + url.urlencode(get("query"), errors="replace") if get("query") else "")
+        body = get("body")
+        payload = json.dumps(body) if self.kind == "json" else url.urlencode(body, errors="replace") if self.kind == "form" else body
+        began = time.time()
+        answer = self.web.request(self.method, address, data=payload.encode("utf-8", "replace") or None, timeout=25, verify=False,
+                                  headers={k: v.encode("utf-8", "replace") for k, v in get("heads").items()}, allow_redirects=False)
+        return answer, time.time() - began
+
+    def tries(self, words, short):
+        parts = self.path.split("/")
+        for word in words:
+            for n, (key, _) in enumerate(self.query):
+                yield f"query {key}", word, {"query": swap(self.query, n, word)}
+            for n, part in enumerate(parts):
+                if re.search(r"\d", part) and not re.fullmatch(r"v\d+", part) or len(part) > 15:
+                    safe = word if "%" in word else url.quote(word, safe="./", errors="replace")
+                    yield f"path {part[:16]}", word, {"path": "/".join([*parts[:n], re.sub(r"[^\x21-\x7e]", "", safe), *parts[n + 1:]])}
+            for name in self.heads:
+                if short and name.lower() not in ("authorization", "cookie", "content-type"):
+                    yield f"header {name}", word, {"heads": {**self.heads, name: re.sub(r"[\x00\r\n]", " ", word).strip()}}
+            if self.kind == "form":
+                for n, (key, _) in enumerate(self.body):
+                    yield f"form {key}", word, {"body": swap(self.body, n, word)}
+        if self.kind == "json":
+            for at in leaves(self.body):
+                for word in [*words, *(TYPES if short else [])]:
+                    yield "json " + ".".join(map(str, at)), word, {"body": put(self.body, at, word)}
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    urllib3.disable_warnings()
+    with open(sys.argv[1], encoding="utf-8") as file:
+        request = Request(file.read(), sys.argv[2])
+    words = SHORT
+    if len(sys.argv) > 3:
+        with open(sys.argv[3], encoding="utf-8", errors="replace") as file:
+            words = [w for w in file.read().split("\n") if w and not w.startswith(("#\t", "# ")) and not HARMFUL.search(w)]
+    request.send()
+    normal = [request.send() for _ in range(3)]
+    usual = statistics.mean(took for _, took in normal)
+    length = len(normal[0][0].text)
+    near = max(100, length * 0.15)  # a token or a word more or less is still the normal answer
+
+    def kind_of(answer, took, value=""):
+        text = answer.text.replace(value, "") if isinstance(value, str) and value else answer.text
+        sign = SIGN.search(text)
+        if isinstance(value, str) and "<" in value and value in answer.text and "html" in answer.headers.get("Content-Type", ""):
+            return answer.status_code, "", "comes back unescaped in HTML"
+        size = "usual size" if abs(len(text) - length) <= near else f"about {round(len(text) / near) * round(near)} characters"
+        size = "slow" if took > usual * 4 + 2 else size
+        return answer.status_code, sign.group(0)[:60] if sign else "", size
+
+    print("normal:", sorted({kind_of(*n) for n in normal}), f"{usual:.2f}s", f"| {len(words)} strings", flush=True)
+    expected, seen, pushed, sent = {kind_of(*n) for n in normal}, collections.defaultdict(list), 0, 0
+    stopped = []
+    for sign in (signal.SIGTERM, signal.SIGINT):  # cut off: still show what was seen
+        signal.signal(sign, lambda *_: stopped.append(1))
+    for field, value, change in request.tries(words, words is SHORT):
+        if stopped:
+            print("Cut off before the end.")
+            break
+        try:
+            answer, took = request.send(**change)
+        except (requests.RequestException, ValueError) as error:
+            seen[field, (0, type(error).__name__, "no answer")].append((value, str(error)))
+            continue
+        sent += 1
+        if answer.status_code in (429, 503):
+            pushed += 1
+            if pushed > 4:
+                print("The host is pushing back: stopped early.")
+                break
+            time.sleep(20)
+        seen[field, kind_of(answer, took, value)].append((value, answer.text))
+        time.sleep(DELAY)
+    print(f"{sent} requests. Answers that differ from normal, errors first:")
+    odd = [(field, kind, hits) for (field, kind), hits in seen.items() if kind not in expected]
+    for field, (status, sign, size), hits in sorted(odd, key=lambda o: (not o[1][1], -o[1][0], len(o[2]))):
+        print(f"\n{field} -> {status}, {size}{', says: ' + sign if sign else ''}  ({len(hits)} values, e.g. "
+              f"{', '.join(repr(v)[:40] for v, _ in hits[:6])})\n    {re.sub(r'\s+', ' ', hits[0][1])[:300]}")
+
+
+if __name__ == "__main__":
+    main()

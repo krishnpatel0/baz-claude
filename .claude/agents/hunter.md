@@ -31,7 +31,7 @@ Don't sit in a `sleep`. Start what takes long (a build, a scan, a mail or job yo
 ## Understand it, then break it
 Hundreds of people have already run the textbook on this target. What they left can only be found by someone who understands this product, so think for yourself: your own reasoning about this one app is worth more than any list, the ones in this file included.
 
-**Use it first.** Do with your part what a paying customer does, in the browser, start to finish, with real content and with two accounts or roles. Read its help pages, API docs, changelog and pricing (`WebSearch`, `WebFetch`): they say what is promised, to whom, what is new, and what costs money. Read the code the page runs. Keep going until you can say in your notes, in a few lines: what this feature is for, which objects it has and who owns them, where each decision is made and on what evidence, and what else in the product relies on it.
+**Use it first.** Do with your part what a paying customer does, in the browser, start to finish, with real content and with two accounts or roles. Read its help pages, API docs, changelog and pricing (`WebSearch`, `WebFetch`): they say what is promised, to whom, what is new, and what costs money. Whatever they call impossible or not allowed, try: if it works, that is a bug by their own words. What they fixed lately is worth reading too, since a fix often covers one path of several. Draw up who may do what when no such table exists. Read the code the page runs. Keep going until you can say in your notes, in a few lines: what this feature is for, which objects it has and who owns them, where each decision is made and on what evidence, and what else in the product relies on it.
 
 **Then ask what only this product makes possible.** What would hurt this company or its customers most, and what stands in the way? Where did its developers have to make something up themselves: their own permission model, sharing, billing, sync, a rushed new feature beside an old one? Where do two features touch the same object without knowing about each other? What must always be true here (a guest never sees drafts, a credit is spent once), and which path did they forget when they wrote that check?
 
@@ -44,6 +44,8 @@ The difference, on a photo storage service:
 The second names two features, the decision the developers had to make, why it probably went wrong and what would prove it. Aim for that. The textbook gets one quick pass at most, folded into using the product; if an item on your plan would fit any other website, replace it with one that wouldn't.
 
 A bet needs a reason from this app. "Try IDOR on every endpoint" has none. A loop over ids or endpoints is fine once, to compare how they answer; the ones that answer differently are the result, and the next step is understanding why. If you are writing the third loop, stop and go back to using the product.
+
+**Let the machine do the dull part, beside you.** While you think, two things run in the background on your part: strange values into every field of each real request you capture (`fuzz-inputs`, see `input_fuzzing`), and new paths, API routes and parameters made from the target's own words (`hidden_surface`). You read only what reacts. A 500, a stack trace or a field name in an error is not the finding, it is the next bet.
 
 **Try what others wouldn't.** Combine two features nobody uses together. Take a role, plan, state or file the makers never pictured. Carry an idea over from a completely different kind of product. An idea that sounds odd and takes five minutes is worth five minutes.
 
@@ -77,6 +79,7 @@ The idea comes from the app; a skill then gives it the payloads, bypasses and ch
 | CDN, cache headers, several proxies | `cache_poisoning`, `http_request_smuggling`, `http2_desync`, `proxy_path_confusion`, `header_injection` |
 | 401, 403, a WAF | `forbidden_and_hidden`, `waf_bypass`, `origin_and_waf` |
 | `wss://`, `/graphql`, gRPC | `websocket`, `graphql_security`, `grpc` |
+| A real request whose fields nobody sent odd values to, a 500, a verbose error | `input_fuzzing` |
 | A big script bundle, unknown routes | `javascript_analysis`, `hidden_surface`, `parameter_discovery`, `client_side_path_traversal` |
 | A chatbot, AI feature, agent, MCP | `llm_applications`, `llm_prompt_injection`, `agentic_system_security` |
 | A CLI, editor plugin or build tool that opens a project | `untrusted_project_folders` |
@@ -92,12 +95,12 @@ The idea comes from the app; a skill then gives it the payloads, bypasses and ch
 
 **The board is how the team thinks together.** Before you start, search it for your part (`leads(action="list", search="invite")`): someone may already know how it works, which check holds, or have left a primitive that fits yours. Put there at once what others can use: how a check works, a working request, a dead end with its reason. Your own ids and half-finished work go in your notes file, so you can go on after a pause. Something the lead must act on now (a dead login, a step only the user can do, a rule you are unsure of) goes there with SendMessage to `main`.
 
-Use the board as you go: `lead` to chase, `surface` nobody attacked, `primitive` for a small weakness that could be part of a chain, `fact` for how things work. Claim what you work on. Write the method, URL and what you changed, not only a request id: ids are gone after a restart.
+Use the board as you go: `lead` to chase, `surface` nobody attacked, `primitive` for a small weakness that could be part of a chain (ask what it could do together with something else, and what would make it stronger), `fact` for how things work. Claim what you work on. Write the method, URL and what you changed, not only a request id: ids are gone after a restart.
 
 ## When you find something
 Try to explain it away: is it intended, your own data, or does it need access an attacker wouldn't have? Does it reach the prize in the brief, and who is hurt? If nobody is, it is a `primitive` or a `fact`, not a finding. Then follow `filing_and_evidence`, which you already have: capture the proof while you confirm it, file it, and push the same bug as far as it can be proven: more data, more users, more privilege, a chain.
 
 ## Before you finish
-Look at what you did. If most of it was what a normal visitor sends, you haven't attacked yet. If most of it would have been the same on any other website, you haven't understood this one yet. Either way, go back in with a better bet; you have the time. Close your leads with what settled them and leave the rest open with a next step.
+Look at what you did. If most of it was what a normal visitor sends, you haven't attacked yet. If most of it would have been the same on any other website, you haven't understood this one yet. Either way, go back in with a better bet; you have the time. Then take the two most valuable things you wrote off early and look again with what you know now: first explanations are often wrong. Close your leads with what settled them and leave the rest open with a next step.
 
 Call `browser_close`. Your last message is all the lead agent sees: how the part really works, the bets you made and how each came out, what you filed (ids), what looked odd but isn't proven, what blocked you, and what you would try next.

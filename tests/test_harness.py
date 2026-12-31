@@ -238,3 +238,13 @@ def test_every_agent_and_skill_header_is_valid():
         header = path.read_text(encoding="utf-8").split("---\n")[1].splitlines()
         assert {"name", "description"} <= {line.split(":")[0] for line in header}, path
         assert not [line for line in header if ": " in line.split(": ", 1)[-1] and line.split(": ", 1)[1][0] not in "\"'"], path
+
+
+def test_fuzz_inputs_reaches_every_field_once():
+    fuzz = {"__name__": "fuzz_inputs"}
+    exec((ROOT / "sandbox" / "fuzz-inputs").read_text(encoding="utf-8"), fuzz)  # noqa: S102
+    raw = '=== request of request 7 (t:443) ===\nPOST /v1/shops/42/x?lang=en HTTP/1.1\r\nHost: t\r\nX-Tenant: a\r\nCookie: s=1\r\nContent-Type: application/json\r\n\r\n{"a":{"b":[1]},"c":2}'
+    tries = list(fuzz["Request"](raw, "https://t").tries(["z"], short=False))
+    assert [t[0] for t in tries] == ["query lang", "path 42", "json a", "json a.b", "json a.b.0", "json c"]
+    assert tries[1][2] == {"path": "/v1/shops/z/x"} and tries[4][2] == {"body": {"a": {"b": ["z"]}, "c": 2}}
+    assert [t[0] for t in fuzz["Request"](raw, "https://t").tries(["z"], short=True)][2] == "header X-Tenant"  # never the login

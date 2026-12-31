@@ -15,17 +15,18 @@ How you get there is up to you. The table is a menu: take what fits the size of 
 |---|---|
 | Ownership and scope | which domains are the program's, what is excluded; `osint_org` for other brands and acquisitions |
 | Passive subdomains | `subfinder -d D -all -silent` (see `subfinder`); every name source appends to `subs/all.txt` (`anew`) |
-| Certificate transparency | `curl -s --retry 3 -m 120 "https://crt.sh/?q=%25.D&output=json" \| jq -r '.[].name_value' \| sed 's/^\*\.//' \| sort -u` |
+| Certificate transparency (when crt.sh is down, which is often: `curl -s "https://api.certspotter.com/v1/issuances?domain=D&include_subdomains=true&expand=dns_names" \| jq -r '.[].dns_names[]'`) | `curl -s --retry 3 -m 120 "https://crt.sh/?q=%25.D&output=json" \| jq -r '.[].name_value' \| sed 's/^\*\.//' \| sort -u` |
 | Archive hostnames | hosts in the URL history (below): `cut -d/ -f3 \| cut -d: -f1 \| sort -u` |
 | Permutations (deep) | `alterx -l subs/all.txt -silent \| dnsx -silent -rl 50`; skip when a random name resolves (wildcard DNS) |
 | Brute force (deep) | `dnsx -d D -w /usr/share/seclists/Discovery/DNS/subdomains-top1million-20000.txt -silent -rl 50` |
 | Resolution and CNAMEs | `dnsx -l subs/all.txt -a -cname -resp -json -silent -rl 50 -o live/resolved.jsonl`, then `jq -r .host live/resolved.jsonl > live/resolved.txt` and `jq -r ".a[]?" live/resolved.jsonl \| sort -u > live/resolved_ips.txt` |
-| Takeover candidates | CNAMEs to third-party services that do not resolve, and `subzy run --targets live/resolved.txt --hide_fails`: hand them to the takeover agent |
+| Takeover candidates | `jq -r 'select(.cname)\|[.host,.status_code,.cname[-1]]\|@tsv' live/resolved.jsonl` (NXDOMAIN first), `subzy run --targets subs/all.txt --hide_fails`, and the names that fail instead of not existing: `dnsx -l subs/all.txt -rcode servfail,refused -silent` (a broken delegation, the strongest kind). Each one goes to `subdomain_takeover` |
+| Zone transfer | `for n in $(dig +short NS D); do dig +time=5 axfr D @$n; done`: rarely open, one second to know |
 | Live hosts, tech, versions | `httpx` with status, title, tech, server, CDN, TLS grab into `live/httpx.jsonl`; URLs into `live/live.txt` (see `httpx`) |
 | TLS SANs | `tlsx -l live/resolved.txt -san -cn -silent -resp-only`: new names go back through resolution |
 | Shodan | every resolved IP through InternetDB (free), banners of the non-CDN ones, certificate/org/favicon searches, exposed services, origin IPs behind the CDN (see `shodan`; `$SHODAN_API_KEY` is set when a key is configured) |
 | Ports | `naabu -list live/resolved_ips.txt -top-ports 100 -exclude-cdn -rate 100 -o ports/naabu.txt` where the program allows it (see `naabu`), `nmap -sV` on what answers |
-| URL history | `gau --subs --providers wayback,commoncrawl,otx,urlscan D` and `waybackurls D`, merged with `uro` into `urls/all.txt` |
+| URL history | `dork_sweep` once per apex: it saves every archived URL to `urls/history.txt`. More sources: `gau --subs --providers otx,commoncrawl D`. Merge with `uro` into `urls/all.txt`, then read the section on archives below |
 | Crawl | `katana` on every app host, JavaScript parsing on (see `katana`); `gospider` as a second crawler |
 | JavaScript | every script from history and crawl: endpoints, secrets, source maps (see `javascript_analysis`) |
 | Hidden parameters | `arjun` on the main pages and API routes (see `parameter_discovery`) |
@@ -56,9 +57,45 @@ grep -iE '[?&](debug|test|dev|env|config|verbose|trace|show_errors|mode)=' $U > 
 
 Check `sensitive_file.txt` live (`httpx -l ... -mc 200 -cl`) and, for what is gone, the archived copy (`https://web.archive.org/web/2id_/<url>`): each real one is a lead.
 
+## Archives: what the site used to be
+
+Worth doing even when the scope is a single host, and most hunters stop at the list of URLs. The value is in what the archive still knows and the site no longer shows:
+
+- **Gone from the menu, still on the server.** Request the old API routes, portals and parameters from `history.txt` as they are today. Old versions often lack the check that was added to the new one.
+- **Real ids.** UUIDs, invite and share links, form and order ids. They answer "nobody can guess that id", which is how HackerOne #2483666 became a paid IDOR: the ids of forms that had gone private were in the archive. A forgotten form also still has readers: a blind XSS sent through an archived review page fired in an admin panel (#1558010).
+- **Old scripts.** Routes, keys, feature names and internal hosts that were cut from the current bundle.
+- **Old text.** Earlier `robots.txt`, docs, changelogs, pricing and help pages: features that were removed only from the page, and promises to test.
+
+```bash
+A=https://web.archive.org
+curl -s "$A/cdx/search/cdx?url=H/robots.txt&fl=timestamp&collapse=digest&filter=statuscode:200&limit=20"            # every different version
+curl -s "$A/cdx/search/cdx?url=H/*&filter=mimetype:.*javascript.*&filter=statuscode:200&fl=timestamp,original&collapse=digest&limit=200"
+curl -sL "$A/web/<timestamp>id_/<url>" -o old.js                                                                 # the file as it was
+grep -aoiE '[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}' urls/history.txt | sort | uniq -c | sort -rn | head -50
+```
+
+One agent asks the Wayback Machine at a time, one request after another with a few seconds between: it blocks parallel downloads. A page titled "429 Too Many Requests" is that block, not an empty archive: write "blocked, try at HH:MM" and go on with the other sources. Secrets and personal data found in an archive are handled like live ones.
+
 **Record as you go.** Keep the raw output in the recon layout. Add one fact per apex (`leads(action="add", kind="surface", ...)`): the live hosts with a one-word tier each (`app` serves an application, `static` is static or marketing content, `redirect` goes to another host, `dead` does not answer), the stack, and the endpoints worth testing. Add one lead per lead (live sensitive file, secret, takeover candidate, open bucket, admin or staging host): `leads(action="add", kind="lead", title="lead: …", ...)` with what and where. Testers start from the board. Tell your parent when each checklist line is done, with counts.
 
 **End with `SUMMARY.md`:** the ten or so places most worth attacking, each with the reason and the file it came from, then what you left out. Usual suspects: hosts named `admin`, `staging`, `dev`, `internal`, `old`, `v1`, `beta`; a 401, 403 or login on the root; non-standard ports; origin IPs behind the CDN; old versions; API docs; sensitive files, live or archived; JavaScript with internal hosts, keys or admin routes; parameters that take URLs, paths or templates.
+
+## Before you call recon done
+
+Not a procedure, a check that nothing was forgotten. `SUMMARY.md` ends with one line for each question: the answer, or why it doesn't apply here. "Didn't look" is an honest answer and becomes someone's next job. With a scope of one or two hosts the first three shrink and the rest matter more.
+
+| Question | Usually answered by |
+|---|---|
+| What else belongs to them, and is it in scope? | brands, acquisitions, certificates, ASN, `osint_org` |
+| Which names exist, dead ones included? | passive sources, certificates, archives, permutations, zone transfer |
+| Which dead names could someone claim? | CNAME, failing name servers, released IPs, mail, scripts and links to dead hosts |
+| What answers, on which ports and names, and what stands behind the CDN? | `httpx`, `naabu`, vhosts, origin |
+| What did it look like before? | archives: urls, ids, old scripts, old text |
+| What does the page's code know that the page doesn't show? | every script chunk, source maps |
+| Which paths, API versions and parameters does nobody link to? | `hidden_surface`, `parameter_discovery`, API descriptions |
+| What have they or their staff published by accident? | code hosts, packages, images, Postman, buckets, dorks |
+| Which software and version is this, and what was fixed in it lately? | `tech_detect`, `cve_lookup`, `version_1day` |
+| What is new this month? | changelog, app releases, certificates of the last weeks, changed bundles |
 
 ## Loop and verify
 

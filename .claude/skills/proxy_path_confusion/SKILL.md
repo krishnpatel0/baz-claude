@@ -20,6 +20,8 @@ from the hop that **routes** it, you reach what was blocked.
 
 ## Detection — probe and signal
 
+A value in a body or path that a front end builds into a second, internal request is the same bug one level deeper: `input_fuzzing`, section 4.
+
 Baseline: the blocked request's status, length and body. Signal = a **different**
 response that serves the protected resource (not just a different error page).
 Send dot segments with `curl --path-as-is` (or `proxy_replay`): curl and browsers

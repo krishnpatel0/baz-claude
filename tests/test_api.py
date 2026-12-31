@@ -95,3 +95,11 @@ def test_the_hunt_pauses_at_the_token_limit():
     assert not api.paused(rows, 0)
     assert "Hunt paused" in api.paused(rows, 100)
     assert f"{datetime.fromtimestamp(1000 + api.DAY):%d %b %H:%M}" in api.paused(rows, 100)
+
+
+def test_no_request_limit_unless_the_user_sets_one(monkeypatch):
+    typing(monkeypatch)
+    assert api.limit() == 0
+    assert "no request limit set" in api.settings()[1]
+    monkeypatch.setattr(api, "setting", lambda name, default="": {"GATEWAY_RPM": "30"}.get(name, default))
+    assert api.limit() == 22  # a saved provider limit of 30 is never reached

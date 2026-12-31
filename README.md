@@ -2,10 +2,10 @@
 
 **Baz** (बाज़, *falcon*) turns [Claude Code](https://code.claude.com) into a bug bounty hunting team. A lead agent plans the hunt, sends out hunters side by side, has every finding checked by an independent reviewer, and leaves you reports with screenshots and a script.
 
-![License](https://img.shields.io/badge/license-Apache%202.0-3b82f6?style=flat-square) ![Python](https://img.shields.io/badge/python-3.12+-f97316?style=flat-square) ![Sandbox](https://img.shields.io/badge/sandbox-Kali%20%2B%20Docker-0f172a?style=flat-square) ![Skills](https://img.shields.io/badge/skills-186-f59e0b?style=flat-square)
+![License](https://img.shields.io/badge/license-Apache%202.0-3b82f6?style=flat-square) ![Python](https://img.shields.io/badge/python-3.12+-f97316?style=flat-square) ![Sandbox](https://img.shields.io/badge/sandbox-Kali%20%2B%20Docker-0f172a?style=flat-square) ![Skills](https://img.shields.io/badge/skills-187-f59e0b?style=flat-square)
 
 - **Your Claude plan, or another provider.** Log in with Claude and you need no key, or use a key with any models you like, one per role (see [API mode](#api-mode-other-providers-and-models)).
-- **186 skills** that agents load when they need them, from IDOR and OAuth to smart contracts.
+- **187 skills** that agents load when they need them, from IDOR and OAuth to smart contracts.
 - **A Kali sandbox** in Docker, with a real browser and the Caido proxy, for the testing itself.
 - **Pause and go on.** Close the window and wake the same agents later, with what they know.
 
@@ -25,7 +25,7 @@ flowchart LR
 ```
 
 1. **Scope.** A program page, domain, URL, IP or source folder. For a program page the scope is imported.
-2. **Recon.** Subdomains, live hosts, JavaScript, URL history, dorks, hidden endpoints.
+2. **Recon.** Subdomains and dangling DNS (takeovers), live hosts, JavaScript, archived pages, dorks, hidden endpoints. It ends with a check of what nobody looked at.
 3. **Hunt.** Hunters each take a feature, a host or an idea. They use the product and read its docs first, work out what its developers took for granted, and test that, rather than run down a checklist. Skills add depth when an idea needs it, and what one learns the others see on a shared board.
 4. **Prove.** A bug is reproduced, photographed step by step and pushed to its real impact.
 5. **Review.** A reviewer with a fresh eye repeats it from the report alone and suggests a severity.
@@ -74,7 +74,7 @@ The first time, sign in and say yes to trusting the folder and its `baz` tools. 
 $env:BAZ_LLM = "openai/maker/model"
 $env:LLM_API_KEY = "your key"
 $env:LLM_API_BASE = "https://openrouter.ai/api/v1"
-$env:LLM_RPM = "30"
+$env:LLM_RPM = "60"                    # optional
 $env:LLM_DAILY_TOKENS = "1000000000"   # optional
 .\claude api
 ```
@@ -87,7 +87,7 @@ $env:LLM_DAILY_TOKENS = "1000000000"   # optional
 | `BAZ_LLM_REVIEWER` | The reviewers |
 | `BAZ_LLM_HELPER` | The small helper that reads web pages |
 | `LLM_API_BASE`, `LLM_API_KEY` | The provider. Always type both, so a key never goes to the wrong one |
-| `LLM_RPM` | Requests per minute for everything together. Left out, it is your saved `GATEWAY_RPM`, or 30 |
+| `LLM_RPM` | Optional: your provider's requests-per-minute limit, for everything together. Left out, there is no limit, unless you saved `GATEWAY_RPM` |
 | `LLM_DAILY_TOKENS` | Optional: pause the hunt at this many tokens in any 24 hours. Left out, there is no limit, unless you saved `GATEWAY_DAILY_TOKENS` |
 
 - **One model per role.** A role's own variable wins over `BAZ_LLM`, so you can set `BAZ_LLM` and change only the hunters.
@@ -97,7 +97,7 @@ $env:LLM_DAILY_TOKENS = "1000000000"   # optional
 
 **What the provider needs.** Claude's own format (`/v1/messages`), not only OpenAI's, and a model with tool use and a context of about 256,000 tokens. Some models refuse security work; check that before a long hunt.
 
-**The request limit.** Before each request the agent waits for a free slot. There is one count for all roles, models, providers and open API-mode hunts together. It stops at three quarters of `LLM_RPM` (22 of 30), because it can't see retries and a few background requests. At most five agents run at once.
+**An optional request limit.** Set `LLM_RPM` to what your provider allows. Before each request the agent then waits for a free slot. There is one count for all roles, models, providers and open API-mode hunts together. It stops at three quarters of `LLM_RPM` (45 of 60), because it can't see retries and a few background requests. At most five agents run at once.
 
 **An optional daily token limit.** Some providers cap the tokens you may use in a day. Set `LLM_DAILY_TOKENS` a little below that cap and the whole hunt pauses there instead of failing halfway. It tells you when to go on, and `.\claude api resume` wakes the same agents. It counts what API mode used in the last 24 hours in this folder, cached input included; failed requests and use of the key elsewhere aren't in it.
 
@@ -105,7 +105,7 @@ $env:LLM_DAILY_TOKENS = "1000000000"   # optional
 
 1. Copy `.claude\api.example.json` to `.claude\api.json`, which stays out of git.
 2. In it, set `ANTHROPIC_BASE_URL` (without `/v1`) and the models: `model` is the lead; under `modelOverrides`, `claude-opus-5` is the hunters and `claude-opus-5-6` the reviewers. `ANTHROPIC_DEFAULT_HAIKU_MODEL` is the helper.
-3. In `~/.baz/cli-config.json`, under `env`, put `GATEWAY_API_KEY` and `GATEWAY_RPM`, and `GATEWAY_DAILY_TOKENS` if you want a daily limit.
+3. In `~/.baz/cli-config.json`, under `env`, put `GATEWAY_API_KEY`, and `GATEWAY_RPM` and `GATEWAY_DAILY_TOKENS` if you want those limits.
 
 Claude Code may show hunters as "Opus 5" and reviewers as "Opus 5.6" in this mode; the first line it printed is what really runs. It asks for the deepest thinking (`CLAUDE_CODE_EFFORT_LEVEL` in the same file), though not every provider applies it.
 
@@ -197,7 +197,7 @@ Two things are set for this folder only:
 | Image | Built from | Holds |
 |---|---|---|
 | `baz-sandbox:dev` | `sandbox/base` | Kali with the testing tools: subfinder, httpx, katana, nuclei, naabu, nmap, ffuf, sqlmap, Arjun, jwt_tool, interactsh, trufflehog, gitleaks, opengrep, trivy, Foundry, wordlists, Caido |
-| `baz-claude:dev` | `sandbox` | The image above plus the hunt's browser windows |
+| `baz-claude:dev` | `sandbox` | The image above plus the hunt's browser windows and `fuzz-inputs`, which puts strange values into every field of a captured request and groups the answers |
 
 Every hunt gets its own container, which ends with the chat. `/workspace` is the hunt's folder on your computer, and browser logins are kept in a Docker volume, so both survive. Web traffic goes through Caido, which lets agents find a captured request, change it and send it again.
 
@@ -226,7 +226,7 @@ They speak MCP over stdin/stdout (`baz/server.py`, started through `.mcp.json`).
 | `test_accounts`, `read_mail` | Test accounts kept across hunts, sign-up mails and codes |
 | `file_finding`, `update_finding`, `list_findings` | Reports |
 
-## Skills (186)
+## Skills (187)
 
 Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, how to test it, payloads, and what does not count as a bug. Agents load the ones that fit. To add your own, add a folder.
 
@@ -237,7 +237,7 @@ Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, h
 |---|---|
 | **Hunting method** (11) | `hunt`, `creative_hunting`, `zero_day_hunting`, `advanced_techniques`, `exploit_chaining`, `disclosed_patterns`, `counterevidence`, `semantic_confusion`, `blind_oob_exploitation`, `post_exploitation`, `hypothesis` |
 | **Accounts and reports** (7) | `account_setup`, `filing_and_evidence`, `finding_review`, `severity_calibration`, `poc_engineering`, `fix_verification`, `secret_validation` |
-| **Recon and dorks** (15) | `asset_discovery`, `asset_acquisition`, `osint_org`, `shodan`, `search_dorks`, `dork_library`, `hidden_surface`, `forbidden_and_hidden`, `javascript_analysis`, `parameter_discovery`, `vhost_and_visual_recon`, `origin_and_waf`, `version_hunting`, `version_1day`, `infrastructure_lifecycle` |
+| **Recon and dorks** (16) | `asset_discovery`, `asset_acquisition`, `osint_org`, `shodan`, `search_dorks`, `dork_library`, `hidden_surface`, `input_fuzzing`, `forbidden_and_hidden`, `javascript_analysis`, `parameter_discovery`, `vhost_and_visual_recon`, `origin_and_waf`, `version_hunting`, `version_1day`, `infrastructure_lifecycle` |
 | **Access control and identity** (15) | `idor`, `broken_function_level_authorization`, `api_authz_matrices`, `account_takeover`, `authentication_jwt`, `oauth`, `saml`, `mfa_bypass`, `webauthn_passkeys`, `session_management`, `team_and_invitation_flows`, `weak_password_detection`, `rate_limit_bypass`, `mass_assignment`, `auth0` |
 | **Injection and code execution** (18) | `sql_injection`, `nosql_injection`, `orm_leak`, `ldap_injection`, `query_language_injection`, `ssti`, `rce`, `argument_injection`, `jndi_injection`, `esi_ssi_injection`, `insecure_deserialization`, `deserialization_gadgets`, `xxe`, `path_traversal_lfi_rfi`, `insecure_file_uploads`, `prototype_pollution`, `type_juggling`, `memory_corruption` |
 | **Browser side** (15) | `xss`, `csrf`, `csp_bypass`, `css_injection`, `dangling_markup`, `html_and_email_injection`, `markup_rendering`, `clickjacking`, `cors_misconfiguration`, `open_redirect`, `client_side_path_traversal`, `postmessage_and_window_attacks`, `xs_leaks`, `browser_security`, `chrome_devtools` |
@@ -276,7 +276,7 @@ Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, h
 | Usage runs out quickly | Say "use 2 hunters at most", or set `model: sonnet` for the hunters |
 | API mode says `Type both LLM_API_BASE and LLM_API_KEY` | One of them is missing in this window. Set both, or neither to use your saved provider |
 | API mode: `model not found` or a 404 | Use the provider's exact model name, and an address that offers `/v1/messages` |
-| API mode: error 429 | You passed the provider's limit. Stop the hunt and set a lower `LLM_RPM` |
+| API mode: error 429 | You passed the provider's limit. Stop the hunt and set `LLM_RPM`, or a lower one |
 | API mode: agents wait a lot | They are queuing for the request limit. Say "use 3 hunters at most" |
 
 ## Credits and licence

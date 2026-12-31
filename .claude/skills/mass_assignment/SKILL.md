@@ -130,6 +130,7 @@ admin/staff UI requests, JS bundles, OpenAPI/GraphQL schemas, and
 | Add billing: `plan`, `tier`, `credits`, `balance`, `price`, `discount`, `trial_ends_at`, `seats` | paid feature/credit without payment |
 | Nested objects: `{"profile":{"role":"admin"}}`, `user[role]=admin`, Rails `*_attributes`, Django nested serializers | nested binding bypasses top-level allowlist |
 | Type variants: `"role":["admin"]`, `"is_admin":"true"`, `1` | loose binding |
+| Hosted login with a public schema (SAP CDC/Gigya `accounts.getSchema`: fields marked `"writeAccess":"clientModify"`; Auth0, Cognito and Firebase user metadata) | you can set `data.role` or a customer number on your own account in the browser, and the app trusts it at login |
 | Same field on different endpoints (signup vs update vs admin vs import) | one endpoint lacks the allowlist |
 
 Always re-read the object with a separate request; a 200 on the write proves

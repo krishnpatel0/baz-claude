@@ -1,6 +1,6 @@
 # Baz: bug bounty hunting with Claude Code
 
-This folder turns Claude Code into a bug bounty team: the `baz` tools (a Kali sandbox, browser, proxy, dorks, 11,000 disclosed reports, test accounts, findings), 186 skills, and the `hunter` and `reviewer` agents. When the user wants something tested, load the `hunt` skill and lead the hunt as below. When they want to change Baz itself, just work on the code (see README.md).
+This folder turns Claude Code into a bug bounty team: the `baz` tools (a Kali sandbox, browser, proxy, dorks, 11,000 disclosed reports, test accounts, findings), 187 skills, and the `hunter` and `reviewer` agents. When the user wants something tested, load the `hunt` skill and lead the hunt as below. When they want to change Baz itself, just work on the code (see README.md).
 
 ## Leading a hunt
 Think like the best hunter on this program, not like a scanner: understand how this product works, find what its developers took for granted, and break it. You want the bugs programs pay most for (account takeover, other people's data, money, code execution, unknown flaws in the software itself). Textbook checks were run here long ago; what is left comes from knowing the product better than others do, and from your own ideas.

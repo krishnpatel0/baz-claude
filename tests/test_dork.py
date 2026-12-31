@@ -225,3 +225,12 @@ def test_a_slow_archive_never_holds_an_agent_up(monkeypatch):
         assert "still downloading" in dork.dork_sweep("slow-archive.com")
     finally:
         done.set()
+
+
+def test_the_whole_url_history_is_shared_with_the_team(monkeypatch, tmp_path):
+    urls = [f"https://app.shared.com/old/{n}" for n in range(3)]
+    corpus = dork.url_index.Corpus("shared.com", dork.url_index.UrlIndex(urls), built_at=1.0)
+    monkeypatch.setattr(dork, "_corpus", lambda domain: corpus)
+    monkeypatch.setattr(dork.common, "hunt_dir", lambda: tmp_path)
+    assert "All 3 archived URLs, for everyone: /workspace/recon/shared.com/urls/history.txt" in dork.dork_sweep("shared.com")
+    assert (tmp_path / "recon/shared.com/urls/history.txt").read_text(encoding="utf-8").split() == urls

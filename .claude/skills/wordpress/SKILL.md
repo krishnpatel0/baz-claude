@@ -66,6 +66,11 @@ Privilege ladder to test with: unauthenticated → Subscriber (most sites allow
 registration: `/wp-login.php?action=register`) → Contributor/Author (if you can
 obtain test accounts). Most plugin bugs are "Subscriber can do X".
 
+Two more questions for any plugin or theme route:
+
+- Does it pass your parameters on to `WP_Query`? `queryVars[suppress_filters]=1`, `post_status`, `meta_query` then reach drafts, trash and private posts (o2, WordPress #4145445).
+- Is a private value also registered as post meta with `show_in_rest`? The page hides it, `/wp-json/wp/v2/<type>` returns it under `meta` (GatherPress meeting links, #4032763).
+
 ## Real-world patterns
 
 `search_reports(query="wordpress plugin")`, `query="wp-json"`, `query="xmlrpc"`:

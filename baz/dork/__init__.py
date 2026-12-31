@@ -207,6 +207,16 @@ def _save_sweep(domain: str, section: str, found: library.Sweep) -> str:
     return f"/workspace/{stem}.json and /workspace/{stem}.txt"
 
 
+def _save_history(domain: str, corpus: url_index.Corpus) -> str:
+    """Every archived URL, for the whole team: when each agent downloads them again, the archives block us."""
+    stem = f"recon/{domain}/urls/history.txt"
+    target = common.hunt_dir() / stem
+    if not target.exists() or target.stat().st_mtime < corpus.built_at:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("\n".join(corpus.index.urls) + "\n", encoding="utf-8", newline="\n")
+    return f"\nAll {len(corpus.index):,} archived URLs, for everyone: /workspace/{stem}"
+
+
 def dork_sweep(domain: str, brand: str = "", section: str = "") -> str:
     name = url_index.clean_domain(domain)
     if name is None:
@@ -221,7 +231,7 @@ def dork_sweep(domain: str, brand: str = "", section: str = "") -> str:
                            f"If sources failed, {_RERUN}.")
     found = library.sweep(corpus.index, name, brand, section)
     saved = _save_sweep(name, section, found) if found.hits else ""
-    return _sweep_text(name, corpus, found, saved)
+    return _sweep_text(name, corpus, found, saved) + _save_history(name, corpus)
 
 
 def register() -> None:

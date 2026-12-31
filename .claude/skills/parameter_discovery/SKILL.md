@@ -15,7 +15,7 @@ server parses duplicates and types.
 | Source | How |
 |---|---|
 | JS bundles | object keys in request bodies and query builders — see `javascript_analysis` |
-| Archives | `gau target.com | grep '?' | unfurl keys` (or a Python `urllib.parse` one-liner) — old URLs carry retired parameters |
+| Archives | `grep '?' /workspace/recon/<domain>/urls/history.txt | unfurl keys` (or a Python `urllib.parse` one-liner) — old URLs carry retired parameters |
 | Responses | JSON keys in GET responses are often accepted on PUT/POST (`mass_assignment`); hidden form inputs; `data-*` attributes |
 | API docs | OpenAPI/Swagger, GraphQL schema, Postman collections (`api_spec_testing`) |
 | Errors | validation errors that list allowed fields ("unknown field X, expected one of …") |

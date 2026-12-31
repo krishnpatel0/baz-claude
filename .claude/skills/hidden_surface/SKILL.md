@@ -54,8 +54,7 @@ D=example.com; R=/workspace/recon/$D; H=$R/hidden; mkdir -p $H/{words,lists,runs
 # URL history and crawl: path segments, file names, parameter names
 cat $R/urls/*.txt 2>/dev/null | unfurl -u paths | tr '/' '\n' | grep -vE '^$|^[0-9]+$|\.(png|jpe?g|gif|svg|css|woff2?|ico)$' | sort -u > $H/words/paths.txt
 cat $R/urls/all.txt 2>/dev/null | unfurl -u keys | sort -u > $H/words/params.txt
-# archived URLs with full coverage (more sources than gau), plus archived JS
-waymore -i $D -mode U -oU $H/words/waymore_urls.txt 2>/dev/null
+# archived URLs: dork_sweep already saved them in $R/urls/history.txt (read above); don't download them again
 # JavaScript: every route, relative path and parameter the frontend knows
 getJS -input $R/live/live.txt -complete -resolve 2>/dev/null | anew $R/js/js_urls.txt >/dev/null
 xnLinkFinder -i $R/js/js_urls.txt -sf $D -d 2 -o $H/words/xn_links.txt -op $H/words/xn_params.txt -owl $H/words/xn_words.txt
@@ -75,9 +74,8 @@ Then the sources scanners skip:
   (`__webpack_require__.u`, `"static/js/" + {…}[e] + ".chunk.js"`, Vite
   `__vitePreload`); build every chunk URL and fetch them all. Lazy-loaded
   chunks for admin, staff, billing and internal tools ship to every visitor.
-- **Old JavaScript.** Archived versions of the bundles (`waymore -mode R`, or
-  `https://web.archive.org/web/2020*/https://H/static/js/*`) list routes since
-  removed from the UI but often still served.
+- **Old JavaScript.** Archived versions of the bundles list routes since removed
+  from the UI but often still served (commands: `asset_discovery`, "Archives").
 - **API descriptions.** `swagger.json`, `openapi.json`, `/v2/api-docs`,
   `/v3/api-docs`, `/api-docs`, `/swagger-ui/`, `/.well-known/openapi`,
   GraphQL introspection: each one is a complete route list.

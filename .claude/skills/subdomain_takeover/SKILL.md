@@ -32,6 +32,17 @@ Use `infrastructure_lifecycle` instead for expired registrable domains, MX/recov
 - MX to third-party mail providers with decommissioned domains
 - TXT/verification artifacts (`asuid`, `_dnsauth`, `_github-pages-challenge`) suggesting previous external bindings
 
+### Beyond the CNAME
+
+| Record | Suspicious | Candidate when | Usually nothing |
+|---|---|---|---|
+| NS | `dnsx -l subs/all.txt -rcode servfail,refused`; then `dig +trace sub.t.com` and ask each delegated server itself: `dig @<ns> sub.t.com SOA` says REFUSED or SERVFAIL | the server belongs to a DNS host where anyone can create that zone (Route 53, DigitalOcean, Azure DNS and others: check `can-i-take-over-dns` with `WebSearch`), or its own domain is unregistered | one server of four fails; it answers a minute later |
+| A, AAAA | an address in a cloud range where nothing of theirs answers: closed ports, a stranger's certificate or page | the address was released. Which address you would get is chance, so report the state, don't collect addresses | a firewall, a sleeping host, a shared load balancer |
+| MX | the mail host, or its domain, doesn't exist: `dig +short MX D`, then resolve each | that domain can be registered, or the mail provider lets anyone add this one | the provider is down |
+| Pages of theirs | `script`, `iframe`, `link` and social links to hosts, buckets, packages or handles that are gone | the name is free. A script is as good as stored XSS on every page that loads it | a 404 on a host that is alive |
+
+A failing delegation controls every name below it, mail and certificates included, so it ranks above a CNAME.
+
 ### HTTP Fingerprints
 
 Service-specific unclaimed messages (examples):

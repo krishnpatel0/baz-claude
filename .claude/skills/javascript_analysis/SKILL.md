@@ -19,7 +19,7 @@ Collect every script URL from the URL history and the crawl (`urls/js.txt`, `kat
 | Source | How |
 |---|---|
 | Live pages | `katana -u https://target.com -jc -d 3 -rl 5 -silent` (`-jc` parses JS for more URLs), plus the browser's network traffic for lazily loaded chunks — click through the app, then `proxy_history` filtered on `.js` |
-| Historical | `gau target.com` / `waybackurls target.com` filtered on `\.js(\?|$)` — old bundles often contain removed endpoints that still work |
+| Historical | `urls/history.txt` from `dork_sweep`, filtered on `\.js(\?|$)`; versions no longer online come from the archive (`asset_discovery`, "Archives") — old bundles often contain removed endpoints that still work |
 | Chunks | webpack/Vite chunk manifests: search the main bundle for `"chunk-"`, `__webpack_require__.u`, `import(` and request every chunk name |
 | Source maps | for each `x.js` try `x.js.map`; look for `//# sourceMappingURL=`; a `200` with `"sources":[` returns the original source tree |
 | Next.js / Nuxt | `/_next/static/chunks/`, `/_next/static/<buildId>/_buildManifest.js` (lists every page route), `/_nuxt/` (see `nextjs`) |

@@ -21,3 +21,5 @@ RUN set -e; dir=/usr/local/baz-direct/bin; sudo mkdir -p $dir; \
       printf '#!/bin/sh\nexec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy "%s" "$@"\n' "$real" | sudo tee $dir/$tool >/dev/null; \
     done; sudo chmod 755 $dir/*; echo "PATH=$dir:\$PATH" >> ~/.profile
 RUN mkdir -p /home/pentester/browsers  # a volume: logins survive a restart
+COPY fuzz-inputs /usr/local/bin/fuzz-inputs
+RUN sudo sed -i 's/\r$//' /usr/local/bin/fuzz-inputs && sudo chmod 755 /usr/local/bin/fuzz-inputs

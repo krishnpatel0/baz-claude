@@ -28,7 +28,7 @@ testing.
 | Postman public workspaces | search the org/domain on postman.com/explore | collections with live tokens and internal endpoints |
 | Docker Hub / GHCR / npm / PyPI | org namespaces; `trufflehog docker --image org/app` (reads from the registry, no docker daemon needed) | secrets baked into images, internal package names (`npx_confusion`) |
 | SwaggerHub / ReadMe / Stoplight | API definitions published by mistake | internal APIs |
-| Archives | `gau`, `waybackurls`, Common Crawl | old endpoints, leaked tokens in URLs |
+| Archives | `urls/history.txt` from `dork_sweep`, `gau` for more sources | old endpoints, leaked tokens in URLs |
 | Paste / code search | paste and code dorks from `search_dorks` (pastebin, gist, sourcegraph) | credential dumps, configs |
 | SaaS tenants | `<org>.atlassian.net` (public Jira/Confluence spaces), `<org>.zendesk.com`, `<org>.slack.com`, `<org>.okta.com`, `<org>.my.salesforce.com` / Salesforce Experience sites, `<org>.sharepoint.com`, `<org>.service-now.com`, `<org>.freshdesk.com` | public spaces/tickets/knowledge bases, misconfigured guest access |
 | Cloud storage | `search_dorks` storage section, bucket-name permutations | public buckets (`aws`, `gcp`, `azure`) |

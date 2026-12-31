@@ -243,7 +243,7 @@ objects B created for the test.
 | Id shape | How to get B's id |
 |---|---|
 | UUIDv1 (`xxxxxxxx-xxxx-1xxx-...`), ULID, Snowflake, MongoDB ObjectId | time-ordered: create one object just before and one just after B's action, then enumerate the range between them (ObjectId: 4-byte time + counter; UUIDv1: 60-bit timestamp, same node/clock-seq) |
-| UUIDv4 | find a leak: list/search, public profile, share link, email, notification, GraphQL `node`, export file, websocket frame, error message |
+| UUIDv4 | find a leak: archived URLs (`urls/history.txt`), list/search, public profile, share link, email, notification, GraphQL `node`, export file, websocket frame, error message |
 | hashids / base64 / `md5(id)` | decode or recompute from sequential ids (`insecure_randomness`) |
 | slug / username | public pages give them away |
 
