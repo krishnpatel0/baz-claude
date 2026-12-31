@@ -23,7 +23,7 @@ Start these in your first turn, one `hunter` each, together with one for every a
 - **Dorks and leaks** (`search_dorks`): what search engines, archives, code hosts and buckets already give away.
 - **Hidden surface** (`hidden_surface`): the parameters, routes, API versions, portals and schemas nobody links to.
 - **Accounts** (`account_setup`): attacker and victim, each signed in within its own browser session, plus roles where they exist. Most paid bugs need them. If sign-in needs the user (Google, Steam, a phone), open it to them in your first minutes the way `account_setup` says, and hunt meanwhile. With saved accounts, sign in yourself before you brief anyone who needs them; it takes a minute. If one asks for a code only the user has, don't wait for it: sign up a new one by email where the site allows it. Once you are signed in, tell the agents the session names and send new hunters into everything behind the login.
-- **You**: use the product like a customer. Then sharpen `threat_model.md` with what you learned, and add its coverage list (below).
+- **You**: use the product like a customer and read its docs, pricing and changelog, until you could explain it to a new employee. Then put **How it works** at the top of `threat_model.md`, fifteen lines at most: what customers pay for, the objects and who owns them, how the server knows who may do what, what must never happen here, and what is new, home-made or oddly complicated. Every agent hunts from this picture, so correct it whenever one of them learns better.
 
 New hosts, product names, endpoints or logged-in areas send these agents out again.
 
@@ -54,7 +54,7 @@ Roughly by yield in the disclosed-report library:
 7. Search, filters and reports across tenants; GraphQL; mobile and internal APIs.
 8. Admin, support and internal tools reachable from outside.
 
-Give each valuable one to a hunter who owns it end to end, and start as soon as the first app is understood. A brief says what to break and why it might break there ("the trade is priced in the browser: who checks it?"), not how.
+Give each valuable one to a hunter who owns it end to end, and start as soon as the first app is understood. A brief is a question about this product, not a list of endpoints with a bug class ("the trade is priced in the browser: who checks it?", "a removed member keeps the export link: what else outlives the membership?"). If it would fit any other website, you don't know the feature well enough yet: look at it for five minutes first.
 
 ## Cover every kind of bug that pays
 Hunts drift: agents keep finding interesting things in one corner, and a class the program pays for by name is never tried. So keep a **Coverage** list in `threat_model.md`, one short line each:
@@ -62,7 +62,7 @@ Hunts drift: agents keep finding interesting things in one corner, and a class t
 `CSRF | billing, email change, connected apps | nobody yet`
 `Stored XSS | build names, logs, test results | suites1: logs hold, test results open`
 
-Start with the classes the program names, then the ones this product invites (the "You see" table of the hunter is a good reminder: access control, login, injection, client side, server-side requests, files, money and races, caches and proxies, AI features, secrets, known versions). Cross out what cannot exist here. Update a line when someone reports. Before you start the next hunter, read it: a paid class nobody tried comes before a third agent in the same corner. Tried means attacked in several places, not one request. It is a map, not a rule: a hot lead still goes first, and one hunter always stays free to follow its own ideas.
+Start with the classes the program names, then the ones this product invites (the "You see" table of the hunter is a good reminder: access control, login, injection, client side, server-side requests, files, money and races, caches and proxies, AI features, secrets, known versions). Cross out what cannot exist here. Update a line when someone reports. Before you start the next hunter, read it: a paid class nobody tried comes before a third agent in the same corner. Tried means attacked in several places, not one request. It shows you what was forgotten; it never tells a hunter what to do. An untried class becomes a question first: where would this product get exactly that wrong? A hot lead still goes first, and one hunter always stays free to follow its own ideas.
 
 ## Go deep
 The easy bugs are taken on a program others have hunted. What is left takes understanding, so keep a few hunters on the richest places for as long as they learn something, and give them room:
@@ -74,7 +74,7 @@ The easy bugs are taken on a program others have hunted. What is left takes unde
 A host that blocks tools isn't gone: a 403 or a challenge page usually means the WAF dislikes the client (`forbidden_and_hidden`, `waf_bypass`, `origin_and_waf`). A 502 from Caido is the proxy's own failure.
 
 ## Keep it moving
-Whenever an agent reports, and whenever you have nothing better to do, read the board and the coverage list. Give open leads and untouched surfaces an owner. Combine primitives (open redirect with OAuth, self-XSS with CSRF, SSRF with a cloud host; `exploit_chaining`). Look for siblings of every confirmed bug. Ask which valuable thing nobody has attacked yet.
+Whenever an agent reports, and whenever you have nothing better to do, read the board and the coverage list. Give open leads and untouched surfaces an owner. Combine primitives (open redirect with OAuth, self-XSS with CSRF, SSRF with a cloud host; `exploit_chaining`). Look for siblings of every confirmed bug. Ask which valuable thing nobody has attacked yet, and what the team now knows about this product that an outsider doesn't: the best next idea usually starts there.
 
 **Blocked is a lead, not an ending.** Work out how a normal client gets through, and hunt what doesn't depend on it.
 
