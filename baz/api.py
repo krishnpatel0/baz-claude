@@ -3,8 +3,8 @@
 ``settings`` prints the settings file to start Claude Code with: ``.claude/api.json``, changed by
 what the user typed in this window ($env:BAZ_LLM and friends, see ROLES). ``key`` prints the key for
 Claude Code's ``apiKeyHelper``. ``wait`` is the hook that runs before each model request: it holds
-the agent until a slot is free. There is one count for everything: all roles, models, providers and
-open hunts together.
+the agent until a slot is free, and pauses the hunt when the 24-hour token limit is reached. There is
+one count for everything: all roles, models, providers and open hunts together.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -25,6 +26,7 @@ from baz.baz_config import baz_home, setting
 # The hooks can't see retries, chat titles or page-reading helpers, so stay well below the limit.
 SHARE = 0.75
 CONFIG = Path(__file__).parent.parent / ".claude"
+DAY = 86400
 # What the user types -> where Claude Code looks. BAZ_LLM alone sets all of them.
 ROLES = {
     "BAZ_LLM_LEAD": [("model",), ("env", "ANTHROPIC_DEFAULT_OPUS_MODEL")],
@@ -80,6 +82,81 @@ def settings() -> tuple[dict, str]:
                     f" | {urlsplit(config['env']['ANTHROPIC_BASE_URL']).hostname} | at most {limit()} requests a minute")
 
 
+def token_limit() -> int:
+    """Tokens allowed in any 24 hours; 0 means no limit."""
+    return int((typed("LLM_DAILY_TOKENS") or setting("GATEWAY_DAILY_TOKENS", "0")).replace(",", "").replace("_", ""))
+
+
+def chats() -> Path:
+    """Where Claude Code keeps this folder's chats, agents' ones included."""
+    return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(CONFIG.parent))
+
+
+def tokens(ledger: Path, folder: Path, now: float) -> list[tuple[float, int]]:
+    """(time, tokens) of each API-mode answer in the last 24 hours, read from Claude Code's own chat records.
+
+    Cached input counts in full. Each call reads only what was written since the last one. A Claude
+    login's answers name the model ``claude-...`` and are left out.
+    """
+    db = sqlite3.connect(ledger, timeout=120, isolation_level=None)
+    try:
+        db.execute("PRAGMA busy_timeout=120000")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS chats (path TEXT PRIMARY KEY, done INTEGER)")
+        db.execute("CREATE TABLE IF NOT EXISTS answers (id TEXT PRIMARY KEY, at REAL, tokens INTEGER)")
+        read = dict(db.execute("SELECT path, done FROM chats"))
+        for path in folder.rglob("*.jsonl"):
+            stat, done = path.stat(), read.get(str(path), 0)
+            if stat.st_size <= done or stat.st_mtime <= now - DAY:
+                continue
+            with path.open("rb") as file:
+                file.seek(done)
+                for line in file:
+                    if not line.endswith(b"\n"):
+                        break  # still being written
+                    done += len(line)
+                    if b'"usage"' in line and (answer := _answer(line)) and answer[1] > now - DAY:
+                        # An answer is written in several lines; the last one has the full count.
+                        db.execute("INSERT INTO answers VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE"
+                                   " SET tokens = max(tokens, excluded.tokens)", answer)
+            db.execute("INSERT OR REPLACE INTO chats VALUES (?, ?)", (str(path), done))
+        db.execute("DELETE FROM answers WHERE at <= ?", (now - DAY,))
+        rows = db.execute("SELECT at, tokens FROM answers ORDER BY at").fetchall()
+        db.execute("COMMIT")
+        return rows
+    finally:
+        db.close()
+
+
+def _answer(line: bytes) -> tuple[str, float, int] | None:
+    try:
+        entry = json.loads(line)
+        message = entry["message"]
+        usage, model = message["usage"], message["model"]
+        if model.startswith(("claude-", "<")):
+            return None
+        used = sum(usage.get(kind) or 0 for kind in ("input_tokens", "cache_creation_input_tokens",
+                                                     "cache_read_input_tokens", "output_tokens"))
+        return message["id"], datetime.fromisoformat(entry["timestamp"]).timestamp(), used
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def paused(rows: list[tuple[float, int]], limit: int) -> str:
+    """Why the hunt has to pause, or nothing. It names the time when a tenth of the limit is free again."""
+    used = sum(count for _, count in rows)
+    if not limit or used < limit:
+        return ""
+    again, left = 0.0, used
+    for at, count in rows:
+        left -= count
+        again = at + DAY
+        if left <= limit * 0.9:
+            break
+    return (f"Hunt paused: {used / 1e6:,.0f}M of {limit / 1e6:,.0f}M tokens used in the last 24 hours. Nothing is lost. "
+            f"From {datetime.fromtimestamp(again):%d %b %H:%M} a tenth is free again: go on with .\\claude api resume")
+
+
 def limit() -> int:
     return max(1, int(int(typed("LLM_RPM") or setting("GATEWAY_RPM", "30")) * SHARE))
 
@@ -114,11 +191,19 @@ def main() -> None:
         # One file per choice, so a second hunt on other models doesn't change the first.
         path = Path(tempfile.gettempdir()) / f"baz-api-{hashlib.sha256(text.encode()).hexdigest()[:10]}.json"
         path.write_text(text, encoding="utf-8")
+        if cap := token_limit():
+            rows = tokens(baz_home() / "api-slots.db", chats(), time.time())
+            summary += f"\nTokens in the last 24 hours: {sum(n for _, n in rows) / 1e6:,.0f}M of {cap / 1e6:,.0f}M"
+            summary += "\n" + why if (why := paused(rows, cap)) else ""
         print(summary, file=sys.stderr)
         print(path)
     else:
+        ledger = baz_home() / "api-slots.db"
         try:
-            wait(baz_home() / "api-slots.db", limit())
+            if (cap := token_limit()) and (why := paused(tokens(ledger, chats(), time.time()), cap)):
+                print(json.dumps({"continue": False, "stopReason": why, "systemMessage": why}))
+                return
+            wait(ledger, limit())
         except (OSError, ValueError, KeyError, sqlite3.Error):
             time.sleep(15)  # no ledger: go slowly rather than unlimited
 

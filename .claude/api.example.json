@@ -2,7 +2,7 @@
   "apiKeyHelper": ".venv\\Scripts\\python.exe -m baz.api key",
   "model": "anthropic/claude-opus-5",
   "modelOverrides": {
-    "claude-opus-5": "deepseek/deepseek-v4.1-flash",
+    "claude-opus-5": "minimax/minimax-m4",
     "claude-opus-5-6": "z-ai/glm-5.4"
   },
   "permissions": {

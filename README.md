@@ -26,7 +26,7 @@ flowchart LR
 
 1. **Scope.** A program page, domain, URL, IP or source folder. For a program page the scope is imported.
 2. **Recon.** Subdomains, live hosts, JavaScript, URL history, dorks, hidden endpoints.
-3. **Hunt.** Hunters each take a feature, a host or an idea, and share leads on a board. The skills guide them; they are free to follow what looks odd.
+3. **Hunt.** Hunters each take a feature, a host or an idea. They use the product and read its docs first, work out what its developers took for granted, and test that, rather than run down a checklist. Skills add depth when an idea needs it, and what one learns the others see on a shared board.
 4. **Prove.** A bug is reproduced, photographed step by step and pushed to its real impact.
 5. **Review.** A reviewer with a fresh eye repeats it from the report alone and suggests a severity.
 
@@ -75,6 +75,7 @@ $env:BAZ_LLM = "openai/maker/model"
 $env:LLM_API_KEY = "your key"
 $env:LLM_API_BASE = "https://openrouter.ai/api/v1"
 $env:LLM_RPM = "30"
+$env:LLM_DAILY_TOKENS = "1000000000"   # optional
 .\claude api
 ```
 
@@ -87,6 +88,7 @@ $env:LLM_RPM = "30"
 | `BAZ_LLM_HELPER` | The small helper that reads web pages |
 | `LLM_API_BASE`, `LLM_API_KEY` | The provider. Always type both, so a key never goes to the wrong one |
 | `LLM_RPM` | Requests per minute for everything together. Left out, it is your saved `GATEWAY_RPM`, or 30 |
+| `LLM_DAILY_TOKENS` | Optional: pause the hunt at this many tokens in any 24 hours. Left out, there is no limit, unless you saved `GATEWAY_DAILY_TOKENS` |
 
 - **One model per role.** A role's own variable wins over `BAZ_LLM`, so you can set `BAZ_LLM` and change only the hunters.
 - **Check the first line it prints.** It shows the models, the provider and the limit that will be used.
@@ -97,11 +99,13 @@ $env:LLM_RPM = "30"
 
 **The request limit.** Before each request the agent waits for a free slot. There is one count for all roles, models, providers and open API-mode hunts together. It stops at three quarters of `LLM_RPM` (22 of 30), because it can't see retries and a few background requests. At most five agents run at once.
 
+**An optional daily token limit.** Some providers cap the tokens you may use in a day. Set `LLM_DAILY_TOKENS` a little below that cap and the whole hunt pauses there instead of failing halfway. It tells you when to go on, and `.\claude api resume` wakes the same agents. It counts what API mode used in the last 24 hours in this folder, cached input included; failed requests and use of the key elsewhere aren't in it.
+
 **Save a default**, so that `.\claude api` works without typing anything:
 
 1. Copy `.claude\api.example.json` to `.claude\api.json`, which stays out of git.
 2. In it, set `ANTHROPIC_BASE_URL` (without `/v1`) and the models: `model` is the lead; under `modelOverrides`, `claude-opus-5` is the hunters and `claude-opus-5-6` the reviewers. `ANTHROPIC_DEFAULT_HAIKU_MODEL` is the helper.
-3. In `~/.baz/cli-config.json`, under `env`, put `GATEWAY_API_KEY` and `GATEWAY_RPM`.
+3. In `~/.baz/cli-config.json`, under `env`, put `GATEWAY_API_KEY` and `GATEWAY_RPM`, and `GATEWAY_DAILY_TOKENS` if you want a daily limit.
 
 Claude Code may show hunters as "Opus 5" and reviewers as "Opus 5.6" in this mode; the first line it printed is what really runs. It asks for the deepest thinking (`CLAUDE_CODE_EFFORT_LEVEL` in the same file), though not every provider applies it.
 
@@ -177,7 +181,7 @@ Keys and mailboxes go in `~/.baz/cli-config.json`, outside this folder, or in en
 | `BAZ_MAIL_USER`, `BAZ_MAIL_APP_PASSWORD`, `BAZ_MAIL_IMAP_HOST` | A second mailbox |
 | `SHODAN_API_KEY`, `EXA_API_KEY` | Shodan, and a further search engine for dorks |
 | `BAZ_GOOGLE_PLAY_EMAIL`, `BAZ_GOOGLE_PLAY_AAS_TOKEN` | Downloading Android apps |
-| `GATEWAY_API_KEY`, `GATEWAY_RPM` | The saved key and request limit for API mode |
+| `GATEWAY_API_KEY`, `GATEWAY_RPM`, `GATEWAY_DAILY_TOKENS` | The saved key, request limit and daily token limit for API mode |
 
 **Models with a Claude login.** Hunters and the reviewer run on the model named in `.claude/agents/hunter.md` and `reviewer.md` (`model:`). The reviewer has the stronger one, with high effort, because it decides what goes out. The lead runs on your own default model (`/model`), with high effort (`effortLevel` in `.claude/settings.json`). `sonnet` makes your plan last longer. API mode sets its own models and leaves these alone.
 
@@ -256,7 +260,7 @@ Each one is a folder in `.claude/skills/` with a `SKILL.md`: what to look for, h
 | `CLAUDE.md` | How Claude leads a hunt |
 | `.claude/skills/hunt/` | The hunting playbook |
 | `.claude/agents/` | The hunter and the reviewer |
-| `baz/` | The tools; `baz/api.py` is API mode and its request limit |
+| `baz/` | The tools; `baz/api.py` is API mode and its limits |
 | `sandbox/` | Both Docker images |
 | `tests/` | `uv run python -m pytest` |
 | `lab.py` | A practice app with planted bugs: `uv run python lab.py`, then `/hunt http://localhost:8899` |
